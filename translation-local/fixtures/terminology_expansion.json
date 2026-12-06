@@ -1,0 +1,179 @@
+[
+  {
+    "document": "PMC4946511",
+    "page": null,
+    "case": "논문 · 부정문",
+    "sourceUrl": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4946511/",
+    "blocks": [
+      {
+        "id": "p1",
+        "text": "Therapeutic drug monitoring was not performed for IMPDH inhibitors."
+      }
+    ],
+    "gold": [
+      {
+        "block": "p1",
+        "start": 0,
+        "end": 27,
+        "target": "Therapeutic drug monitoring"
+      }
+    ]
+  },
+  {
+    "document": "PMC7431691",
+    "page": null,
+    "case": "논문 · 모니터링",
+    "sourceUrl": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7431691/",
+    "blocks": [
+      {
+        "id": "p1",
+        "text": "Therapeutic drug monitoring was applied to all samples for dose adjustment."
+      }
+    ],
+    "gold": [
+      {
+        "block": "p1",
+        "start": 0,
+        "end": 27,
+        "target": "Therapeutic drug monitoring"
+      }
+    ]
+  },
+  {
+    "document": "PMC4844798",
+    "page": null,
+    "case": "논문 · 간 청소율",
+    "sourceUrl": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4844798/",
+    "blocks": [
+      {
+        "id": "p1",
+        "text": "There is evidence that hepatic clearance is usually under-predicted for highly protein-bound compounds such as those in this study."
+      }
+    ],
+    "gold": [
+      {
+        "block": "p1",
+        "start": 23,
+        "end": 40,
+        "target": "hepatic clearance"
+      }
+    ]
+  },
+  {
+    "document": "controlled-01",
+    "page": null,
+    "case": "합성 · 동의어",
+    "blocks": [
+      {
+        "id": "p1",
+        "text": "Renal excretion was measured after gastrointestinal absorption."
+      }
+    ],
+    "gold": [
+      {
+        "block": "p1",
+        "start": 0,
+        "end": 15,
+        "target": "Renal excretion"
+      },
+      {
+        "block": "p1",
+        "start": 35,
+        "end": 62,
+        "target": "gastrointestinal absorption"
+      }
+    ]
+  },
+  {
+    "document": "controlled-02",
+    "page": null,
+    "case": "합성 · 복합어",
+    "blocks": [
+      {
+        "id": "p1",
+        "text": "The volume of distribution at steady state was lower in the second group."
+      }
+    ],
+    "gold": [
+      {
+        "block": "p1",
+        "start": 4,
+        "end": 42,
+        "target": "volume of distribution at steady state"
+      }
+    ]
+  },
+  {
+    "document": "controlled-03",
+    "page": null,
+    "case": "합성 · 한 문장에 6곳",
+    "blocks": [
+      {
+        "id": "p1",
+        "text": "The model included hepatic clearance, renal clearance, hepatic blood flow, intrinsic clearance, mean residence time, and volume of distribution."
+      }
+    ],
+    "gold": [
+      {
+        "block": "p1",
+        "start": 19,
+        "end": 36,
+        "target": "hepatic clearance"
+      },
+      {
+        "block": "p1",
+        "start": 38,
+        "end": 53,
+        "target": "renal clearance"
+      },
+      {
+        "block": "p1",
+        "start": 55,
+        "end": 73,
+        "target": "hepatic blood flow"
+      },
+      {
+        "block": "p1",
+        "start": 75,
+        "end": 94,
+        "target": "intrinsic clearance"
+      },
+      {
+        "block": "p1",
+        "start": 96,
+        "end": 115,
+        "target": "mean residence time"
+      },
+      {
+        "block": "p1",
+        "start": 121,
+        "end": 143,
+        "target": "volume of distribution"
+      }
+    ]
+  },
+  {
+    "document": "controlled-04",
+    "page": null,
+    "case": "합성 · 일반어 대조",
+    "blocks": [
+      {
+        "id": "p1",
+        "text": "The team received clearance to review the changes in flow and rate."
+      }
+    ],
+    "gold": []
+  },
+  {
+    "document": "controlled-05",
+    "page": null,
+    "case": "합성 · 약어 대조",
+    "blocks": [
+      {
+        "id": "p1",
+        "text": "The labels CL and ER were printed on the chart."
+      }
+    ],
+    "gold": []
+  }
+]

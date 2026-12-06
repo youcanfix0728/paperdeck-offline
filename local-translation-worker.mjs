@@ -1,0 +1,109 @@
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+
+// Each request is one page. Keep the model in one worker and serialize access
+// instead of letting multiple page requests start competing inference processes.
+function validTranslation(result) {
+  return [result.translations, result.partial, result.skipped].every(Array.isArray);
+}
+
+export function createLocalTranslationWorker(python, script, validate = validTranslation) {
+  let worker = null;
+  let active = null;
+  const queue = [];
+  process.once('exit', () => worker?.child.kill());
+
+  function finish(job, error, result) {
+    job.signal.removeEventListener('abort', job.abort);
+    if (error) job.reject(error);
+    else job.resolve(result);
+  }
+
+  function retire(instance, error) {
+    if (worker !== instance) return;
+    worker = null;
+    instance.lines.close();
+    instance.child.stdin.destroy();
+    instance.child.kill();
+    const job = active;
+    active = null;
+    if (job) finish(job, error);
+    pump();
+  }
+
+  function start() {
+    const child = spawn(python, [script, '--stream'], {
+      windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    const instance = { child, lines, error: '' };
+    child.stderr.setEncoding('utf8').on('data', (chunk) => {
+      instance.error = (instance.error + chunk).slice(-1000);
+    });
+    child.once('error', (error) => retire(instance, error));
+    child.stdin.on('error', (error) => retire(instance, error));
+    child.once('close', (code) => retire(instance, new Error(instance.error.trim() || `Translation worker exited (${code})`)));
+    lines.on('line', (line) => {
+      if (worker !== instance || !active) return;
+      let result;
+      try {
+        result = JSON.parse(line);
+        if (!validate(result)) {
+          throw new Error('Invalid local worker response');
+        }
+      } catch (error) {
+        retire(instance, error);
+        return;
+      }
+      const job = active;
+      active = null;
+      finish(job, null, result);
+      pump();
+    });
+    return instance;
+  }
+
+  function pump() {
+    if (active || !queue.length) return;
+    active = queue.shift();
+    try {
+      worker ||= start();
+      worker.child.stdin.write(JSON.stringify(active.blocks) + '\n');
+    } catch (error) {
+      if (worker) {
+        retire(worker, error);
+      } else {
+        const job = active;
+        active = null;
+        finish(job, error);
+        pump();
+      }
+    }
+  }
+
+  return function translate(blocks, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) {
+        reject(signal.reason);
+        return;
+      }
+      const job = { blocks, resolve, reject, signal };
+      job.abort = () => {
+        if (active === job) {
+          // The model call is synchronous in Python. Stop it when a page is
+          // abandoned so the next visible page can start promptly.
+          retire(worker, signal.reason);
+          return;
+        }
+        const index = queue.indexOf(job);
+        if (index !== -1) {
+          queue.splice(index, 1);
+          finish(job, signal.reason);
+        }
+      };
+      signal.addEventListener('abort', job.abort, { once: true });
+      queue.push(job);
+      pump();
+    });
+  };
+}

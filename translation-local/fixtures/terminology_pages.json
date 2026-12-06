@@ -1,0 +1,68 @@
+[
+  {
+    "document": "fixture-01",
+    "page": 1,
+    "blocks": [
+      {
+        "id": "paragraph-1",
+        "text": "Paclitaxel and doxorubicin were evaluated in separate groups. The glomerular filtration rate remained stable."
+      }
+    ],
+    "keepTerms": [
+      "separate groups"
+    ],
+    "gold": [
+      {
+        "block": "paragraph-1",
+        "start": 0,
+        "end": 10,
+        "target": "Paclitaxel"
+      },
+      {
+        "block": "paragraph-1",
+        "start": 15,
+        "end": 26,
+        "target": "doxorubicin"
+      },
+      {
+        "block": "paragraph-1",
+        "start": 45,
+        "end": 60,
+        "target": "separate groups"
+      },
+      {
+        "block": "paragraph-1",
+        "start": 66,
+        "end": 92,
+        "target": "glomerular filtration rate"
+      }
+    ]
+  },
+  {
+    "document": "fixture-02",
+    "page": 2,
+    "blocks": [
+      {
+        "id": "paragraph-1",
+        "text": "Dexamethasone was evaluated in an independent validation set. The study reported the result separately."
+      }
+    ],
+    "keepTerms": [
+      "independent validation set"
+    ],
+    "gold": [
+      {
+        "block": "paragraph-1",
+        "start": 0,
+        "end": 13,
+        "target": "Dexamethasone"
+      },
+      {
+        "block": "paragraph-1",
+        "start": 34,
+        "end": 60,
+        "target": "independent validation set"
+      }
+    ]
+  }
+]

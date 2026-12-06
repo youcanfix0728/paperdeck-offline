@@ -1,0 +1,16 @@
+{
+  "manifest_version": 2,
+  "name": "Paperdeck — 논문 번역",
+  "version": "0.1.4",
+  "description": "Zotero PDF 리더에서 현재 쪽이나 전체 문서를 Paperdeck 로컬 모델로 한국어 번역합니다.",
+  "author": "Paperdeck",
+  "homepage_url": "https://github.com/youcanfix0728/paperdeck",
+  "applications": {
+    "zotero": {
+      "id": "paperdeck-reader@paperdeck.local",
+      "update_url": "https://github.com/youcanfix0728/paperdeck/releases/download/v0.2.0-prototype.2/paperdeck-zotero-updates.json",
+      "strict_min_version": "10.0.8",
+      "strict_max_version": "10.0.*"
+    }
+  }
+}

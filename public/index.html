@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f4f6f4">
+  <title>Paperdeck · 논문 번역</title>
+  <link rel="stylesheet" href="./translation.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <section id="launchHelp" style="max-width:36rem;margin:10vh auto;padding:24px;font-family:system-ui,sans-serif;line-height:1.6">
+    <h1>Paperdeck 리더 열기</h1>
+    <p>Windows 시작 메뉴에서 <strong>Paperdeck</strong>을 실행하세요. 앱이 이미 실행 중이면 아래 링크에서 PDF를 열 수 있습니다.</p>
+    <a href="http://localhost:4173/">이 PC의 Paperdeck 열기</a>
+  </section>
+  <div class="app" hidden>
+    <header class="topbar">
+      <button class="brand" id="homeButton" aria-label="Paperdeck 홈">
+        <span class="brand-symbol" aria-hidden="true"><i></i></span><span>Paperdeck</span>
+      </button>
+      <div class="file-name" id="fileName" hidden></div>
+      <div class="top-actions">
+        <button class="button open-button" id="openUpload" type="button"><span class="folder-icon" aria-hidden="true"></span>PDF 열기</button>
+        <button class="button ask-button" id="toggleInsightPanel" type="button" aria-controls="readerInsights" aria-expanded="false" hidden><span class="chat-icon" aria-hidden="true"></span>질문하기</button>
+        <button class="button reader-settings" id="translationSettingsBtn" type="button" aria-label="번역 설정" title="번역 설정"><span aria-hidden="true">⚙</span></button>
+      </div>
+    </header>
+
+    <input id="pdfInput" type="file" accept=".pdf,application/pdf" hidden>
+    <main id="welcome" class="welcome">
+      <section class="start-card" id="dropState" aria-labelledby="welcomeTitle">
+        <div class="start-copy">
+          <div class="start-label" id="welcomeLanguagePair">영어 논문 · 한국어 번역</div>
+          <h1 id="welcomeTitle">논문을 열고<br>한국어로 읽으세요.</h1>
+          <p>PDF를 열면 보고 있는 페이지를 번역합니다.<br>필요할 때 원문으로 바로 돌아갈 수 있습니다.</p>
+          <button class="button primary-button" id="choosePdf" type="button"><span class="folder-icon" aria-hidden="true"></span>PDF 선택</button>
+          <div class="drop-hint">파일을 여기로 끌어놓아도 됩니다.</div>
+        </div>
+        <div class="start-art" aria-hidden="true">
+          <div class="art-grid"></div>
+          <div class="demo-sheet demo-source"><span id="welcomeSourceCode">EN</span><i></i><b></b><b></b><b></b><b></b><b></b></div>
+          <div class="demo-sheet demo-translation"><span id="welcomeTargetCode">KO</span><i></i><b></b><b></b><b></b><b></b><b></b></div>
+        </div>
+      </section>
+      <section id="recentFiles" class="recent-files" aria-labelledby="recentTitle" hidden>
+        <h2 id="recentTitle">최근에 연 PDF</h2>
+        <div id="recentList"></div>
+      </section>
+      <p class="local-note"><span aria-hidden="true"></span>PDF 번역은 이 기기에서 처리됩니다.</p>
+    </main>
+
+    <main class="reader" id="readerView" hidden>
+      <div class="reading-bar" aria-label="PDF 보기 설정">
+        <nav class="page-controls" aria-label="페이지 이동">
+          <button class="button square" id="previousPage" aria-label="이전 페이지">‹</button>
+          <label class="page-control"><input id="currentPageInput" inputmode="numeric" aria-label="페이지 번호" value="1"><span aria-hidden="true">/</span><span id="pageCount"></span></label>
+          <button class="button square" id="nextPage" aria-label="다음 페이지">›</button>
+        </nav>
+        <div class="zoom-controls" aria-label="확대 및 축소">
+          <button class="button square" id="zoomOut" aria-label="축소">−</button>
+          <button class="button zoom-label" id="zoomLabel" aria-label="너비에 맞추기" title="너비에 맞추기">100%</button>
+          <button class="button square" id="zoomIn" aria-label="확대">+</button>
+        </div>
+        <button class="button spread-button" id="twoPage" type="button" aria-pressed="false" title="두 페이지 나란히 보기"><span class="spread-icon" aria-hidden="true"></span>두 페이지</button>
+        <div class="translation-controls">
+          <span class="translation-motion" id="translationMotion" aria-hidden="true" hidden></span>
+          <span id="translationStatus" class="translation-status" role="status"></span>
+          <button class="button retry-button" id="translationReport" type="button" aria-label="페이지 번역 상태 보기" hidden>상세</button>
+          <button class="button retry-button" id="retryTranslation" type="button" hidden>다시 시도</button>
+          <div class="translation-scope" role="group" aria-label="번역 범위" data-scope="page">
+            <button id="scopePage" type="button" aria-pressed="true" aria-label="현재 페이지 번역"><span class="scope-icon" aria-hidden="true"></span>현재 쪽</button>
+            <button id="scopeDocument" type="button" aria-pressed="false" aria-label="전체 문서 번역"><span class="scope-icon scope-stack" aria-hidden="true"></span>전체</button>
+          </div>
+          <button class="button translation-toggle" id="translatePageBtn" type="button" role="switch" aria-checked="false" aria-busy="false"><span>번역</span><span class="switch-track" aria-hidden="true"></span></button>
+        </div>
+      </div>
+      <div id="batchProgress" class="translation-batch" hidden>
+        <div class="batch-meter" id="batchMeter" role="progressbar" aria-label="전체 문서 번역 진행률" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"><span></span></div>
+        <span id="batchStatus" role="status"></span>
+        <button class="button batch-action" id="batchAction" type="button" hidden>중지</button>
+      </div>
+      <div class="reader-body">
+        <section class="pdf-workspace" id="workspace" aria-label="논문 PDF">
+          <div id="pages" class="pages"></div>
+        </section>
+
+        <aside class="question-panel" id="readerInsights" aria-label="논문 질문" hidden>
+          <header class="question-header">
+            <span class="question-icon"><span class="chat-icon" aria-hidden="true"></span></span>
+            <div><h2>논문에 질문하기</h2><button id="settingsBtn" class="connection" type="button">AI 연결 설정</button></div>
+            <button class="button square close-panel" id="closeQuestionPanel" type="button" aria-label="질문 패널 닫기">×</button>
+          </header>
+          <div class="chat-provider">
+            <div class="provider-switch" role="group" aria-label="질문에 사용할 AI">
+              <button id="basicAI" type="button" aria-pressed="true">기본 AI</button>
+              <button id="chatgptAI" type="button" aria-pressed="false">ChatGPT</button>
+            </div>
+            <label class="visually-hidden" for="chatgptModel">ChatGPT 모델</label>
+            <select id="chatgptModel" hidden></select>
+            <button id="connectChatGPT" type="button" class="button connect-button" hidden>ChatGPT로 계속하기</button>
+            <p id="providerStatus" role="status"></p>
+          </div>
+          <div class="chat-scroll" id="chatScroll">
+            <div class="chat-empty" id="chatEmpty">
+              <h3>논문에서 궁금한 부분이 있나요?</h3>
+              <p>답변에서 근거가 나온 페이지로 이동할 수 있습니다.</p>
+              <button class="button prompt" type="button" data-question="이 논문의 핵심 결과를 알려주세요.">핵심 결과가 무엇인가요?</button>
+              <button class="button prompt" type="button" data-question="이 논문의 연구 방법과 한계를 설명해 주세요.">어떤 방법을 사용했나요?</button>
+            </div>
+            <div class="chat-messages" id="chatMessages" aria-live="polite"></div>
+          </div>
+          <form id="chatForm" class="chat-form">
+            <p id="chatStatus" role="status"></p>
+            <label class="visually-hidden" for="chatInput">논문에 할 질문</label>
+            <textarea id="chatInput" name="question" rows="2" maxlength="4000" placeholder="논문에 대해 질문하세요."></textarea>
+            <div class="composer-actions"><small id="questionDisclosure">질문과 원문 발췌를 AI에 보냅니다.</small><button id="cancelQuestion" class="button" type="button" hidden>중지</button><button id="sendQuestion" class="button primary-button" type="submit">보내기</button></div>
+          </form>
+        </aside>
+      </div>
+    </main>
+  </div>
+  <dialog id="settingsDialog" aria-labelledby="connectionTitle">
+    <form method="dialog" class="dialog-card">
+      <h2 id="connectionTitle">AI 연결 설정</h2>
+      <p id="settingsHealth" role="status"></p>
+      <div id="chatgptAccountActions" hidden>
+        <label class="visually-hidden" for="chatgptAccount">저장된 ChatGPT 계정</label>
+        <select id="chatgptAccount"></select>
+        <button id="connectSavedChatGPT" type="button" class="button">선택 계정에 연결</button>
+        <button id="connectNewChatGPT" type="button" class="button">다른 계정 연결</button>
+        <button id="disconnectChatGPT" type="button" class="button" hidden>연결 해제</button>
+        <p><a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">ChatGPT 사용량 확인</a></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="button" value="close">닫기</button>
+        <button class="button primary-button" id="checkConnection" type="button">상태 확인</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="translationSettingsDialog" aria-labelledby="translationSettingsTitle">
+    <form class="dialog-card" id="translationSettingsForm">
+      <h2 id="translationSettingsTitle">번역 설정</h2>
+      <p id="translationPairInfo"></p>
+      <label class="term-switch" id="keepEnglishTermsOption"><input type="checkbox" id="keepEnglishTerms"> 주요 용어는 영어로 유지</label>
+      <div id="paperTermOptions" hidden>
+        <label for="paperTerms">이 논문의 영어 용어</label>
+        <p>자동으로 고른 논문 공통 용어를 편집할 수 있습니다. 한 줄에 하나씩 입력하세요. 수식 아래의 변수 정의는 각 쪽에서 추가로 확인합니다.</p>
+        <textarea id="paperTerms" rows="6" maxlength="1800" spellcheck="false"></textarea>
+        <label class="term-switch"><input type="checkbox" id="useMeshTerms"> MeSH·약동학 전문용어도 영어로 유지</label>
+        <label class="term-switch"><input type="checkbox" id="useFullMesh"> 전체 MeSH에서 전문용어 자동 찾기 (선별 사전 포함)</label>
+        <p>미국 국립의학도서관(NLM) MeSH 2026. 한 개념에만 연결되는 복합어와 일부 약물명을 원어로 유지합니다. 직접 지정할 표기는 아래에서 찾을 수 있습니다.</p>
+        <details>
+          <summary>이 논문의 사용자 용어집</summary>
+          <label for="meshQuery">전체 MeSH에서 영문 표기 찾기</label>
+          <input id="meshQuery" type="search" maxlength="250">
+          <button id="meshSearch" class="button" type="button">검색</button>
+          <div id="meshHits" aria-live="polite"></div>
+          <label for="paperGlossaryFile">용어집 불러오기 (.txt, UTF-8)</label>
+          <input id="paperGlossaryFile" type="file" accept=".txt,text/plain">
+          <label for="paperGlossary">용어집 규칙</label>
+          <p>용어 유지가 켜진 동안 적용합니다. 한 줄에 하나씩 입력합니다. keep은 원어 유지, ignore는 일반 번역, force_map은 지정 번역입니다.</p>
+          <textarea id="paperGlossary" rows="4" maxlength="9000" spellcheck="false"
+            placeholder="keep | MET&#10;ignore | Glomerular Filtration Rate&#10;force_map | Doxorubicin | 독소루비신"></textarea>
+        </details>
+        <p id="paperTermsStatus" role="status"></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="button" id="cancelTranslationSettings" type="button">취소</button>
+        <button class="button primary-button" id="saveTranslationSettings" type="submit">적용</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="translationDetailDialog" aria-labelledby="translationDetailTitle">
+    <form method="dialog" class="dialog-card">
+      <h2 id="translationDetailTitle">문단 전체 번역</h2>
+      <p id="translationDetailText"></p>
+      <div class="dialog-actions"><button class="button primary-button" value="close">닫기</button></div>
+    </form>
+  </dialog>
+  <dialog id="translationReportDialog" aria-labelledby="translationReportTitle">
+    <form method="dialog" class="dialog-card">
+      <h2 id="translationReportTitle">페이지 번역 상태</h2>
+      <div id="translationReportBody" class="translation-report"></div>
+      <div class="dialog-actions"><button class="button primary-button" value="close">닫기</button></div>
+    </form>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

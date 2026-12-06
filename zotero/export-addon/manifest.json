@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "name": "Paperdeck PDF Export",
+  "version": "0.2.0",
+  "description": "Translate an attached PDF locally and add a searchable PDF to the same Zotero item.",
+  "author": "Paperdeck",
+  "applications": {
+    "zotero": {
+      "id": "paperdeck-export@paperdeck.local",
+      "strict_min_version": "7.0",
+      "strict_max_version": "10.0.*"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "activePair": "en-ko",
+  "pairs": {
+    "en-ko": {
+      "source": "en",
+      "target": "ko",
+      "directory": "models/opus-en-ko",
+      "sourceTokenizer": "source.spm",
+      "targetTokenizer": "target.spm",
+      "encoderVocabulary": "target-id",
+      "validation": "korean"
+    },
+    "en-fr": {
+      "source": "en",
+      "target": "fr",
+      "directory": "models/opus-en-fr",
+      "sourceTokenizer": "source.spm",
+      "targetTokenizer": "target.spm",
+      "encoderVocabulary": "source-piece",
+      "validation": "latin"
+    }
+  }
+}

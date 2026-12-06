@@ -1,0 +1,552 @@
+{
+  "source": "U.S. National Library of Medicine, Medical Subject Headings",
+  "version": "MeSH-2026-paperdeck-reading-3",
+  "termsOfUse": "https://www.nlm.nih.gov/databases/download/terms_and_conditions_mesh.html",
+  "terms": [
+    {
+      "id": "D065567",
+      "term": "Absorption, Physiological",
+      "forms": [
+        "Systemic Absorption"
+      ]
+    },
+    {
+      "id": "D065767",
+      "term": "Activation, Metabolic",
+      "forms": [
+        "Metabolic Activation"
+      ]
+    },
+    {
+      "id": "D000419",
+      "term": "Albuminuria"
+    },
+    {
+      "id": "D019540",
+      "term": "Area Under Curve"
+    },
+    {
+      "id": "D020168",
+      "term": "ATP Binding Cassette Transporter, Subfamily B, Member 1",
+      "forms": [
+        "P-Glycoprotein",
+        "ABCB1 Protein"
+      ]
+    },
+    {
+      "id": "D000081482",
+      "term": "Bioaccumulation"
+    },
+    {
+      "id": "D001682",
+      "term": "Biological Availability",
+      "forms": [
+        "Bioavailability",
+        "Biologic Availability"
+      ]
+    },
+    {
+      "id": "D001711",
+      "term": "Biotransformation"
+    },
+    {
+      "id": "D001812",
+      "term": "Blood-Brain Barrier"
+    },
+    {
+      "id": "D002851",
+      "term": "Chromatography, High Pressure Liquid",
+      "forms": [
+        "High-Performance Liquid Chromatography"
+      ]
+    },
+    {
+      "id": "D002853",
+      "term": "Chromatography, Liquid",
+      "forms": [
+        "Liquid Chromatography"
+      ]
+    },
+    {
+      "id": "D000067573",
+      "term": "Chronopharmacokinetics"
+    },
+    {
+      "id": "D003404",
+      "term": "Creatinine"
+    },
+    {
+      "id": "D066238",
+      "term": "Cutaneous Elimination"
+    },
+    {
+      "id": "D016572",
+      "term": "Cyclosporine",
+      "forms": [
+        "Ciclosporin",
+        "Cyclosporine A"
+      ]
+    },
+    {
+      "id": "D055316",
+      "term": "Cystatin C",
+      "forms": [
+        "Cystatin 3"
+      ]
+    },
+    {
+      "id": "D003577",
+      "term": "Cytochrome P-450 Enzyme System",
+      "forms": [
+        "Cytochrome P-450"
+      ]
+    },
+    {
+      "id": "D003907",
+      "term": "Dexamethasone"
+    },
+    {
+      "id": "D004317",
+      "term": "Doxorubicin"
+    },
+    {
+      "id": "D000084342",
+      "term": "Drug Elimination Routes"
+    },
+    {
+      "id": "D004347",
+      "term": "Drug Interactions",
+      "forms": [
+        "Drug Interaction"
+      ]
+    },
+    {
+      "id": "D065546",
+      "term": "Drug Liberation",
+      "forms": [
+        "Drug Dissolution",
+        "Drug Release"
+      ]
+    },
+    {
+      "id": "D016903",
+      "term": "Drug Monitoring",
+      "koreanReadings": {"Therapeutic Drug Monitoring": "치료 약물 모니터링"},
+      "forms": [
+        "Therapeutic Drug Monitoring"
+      ]
+    },
+    {
+      "id": "D004355",
+      "term": "Drug Stability"
+    },
+    {
+      "id": "D004764",
+      "term": "Enterohepatic Circulation"
+    },
+    {
+      "id": "D065570",
+      "term": "Gastric Absorption"
+    },
+    {
+      "id": "D065569",
+      "term": "Gastrointestinal Absorption",
+      "forms": [
+        "Gut Absorption"
+      ]
+    },
+    {
+      "id": "D005919",
+      "term": "Glomerular Filtration Rate",
+      "openEnding": true
+    },
+    {
+      "id": "D065669",
+      "term": "Hepatobiliary Elimination",
+      "forms": [
+        "Biliary Elimination",
+        "Hepatobiliary Excretion"
+      ]
+    },
+    {
+      "id": "D008658",
+      "term": "Inactivation, Metabolic",
+      "forms": [
+        "Metabolic Inactivation"
+      ]
+    },
+    {
+      "id": "D007408",
+      "term": "Intestinal Absorption"
+    },
+    {
+      "id": "D066237",
+      "term": "Intestinal Elimination"
+    },
+    {
+      "id": "D065628",
+      "term": "Intestinal Reabsorption"
+    },
+    {
+      "id": "D065586",
+      "term": "Intramuscular Absorption"
+    },
+    {
+      "id": "D007444",
+      "term": "Inulin"
+    },
+    {
+      "id": "D007472",
+      "term": "Iohexol"
+    },
+    {
+      "id": "D007677",
+      "term": "Kidney Function Tests",
+      "forms": [
+        "Kidney Function Test"
+      ]
+    },
+    {
+      "id": "D066234",
+      "term": "Lacrimal Elimination"
+    },
+    {
+      "id": "D066239",
+      "term": "Lacteal Elimination"
+    },
+    {
+      "id": "D008102",
+      "term": "Liver Circulation",
+      "forms": [
+        "Hepatic Circulation"
+      ]
+    },
+    {
+      "id": "D008111",
+      "term": "Liver Function Tests",
+      "forms": [
+        "Liver Function Test"
+      ]
+    },
+    {
+      "id": "D013058",
+      "term": "Mass Spectrometry"
+    },
+    {
+      "id": "D008657",
+      "term": "Metabolic Clearance Rate",
+      "forms": [
+        "Total Body Clearance Rate"
+      ]
+    },
+    {
+      "id": "D050216",
+      "term": "Metabolic Detoxication, Phase I"
+    },
+    {
+      "id": "D050217",
+      "term": "Metabolic Detoxication, Phase II"
+    },
+    {
+      "id": "D008687",
+      "term": "Metformin"
+    },
+    {
+      "id": "D017551",
+      "term": "Microdialysis"
+    },
+    {
+      "id": "D008874",
+      "term": "Midazolam"
+    },
+    {
+      "id": "D065588",
+      "term": "Nasal Absorption",
+      "forms": [
+        "Intranasal Absorption"
+      ]
+    },
+    {
+      "id": "D065587",
+      "term": "Ocular Absorption"
+    },
+    {
+      "id": "D065568",
+      "term": "Oral Mucosal Absorption"
+    },
+    {
+      "id": "D017239",
+      "term": "Paclitaxel"
+    },
+    {
+      "id": "D065629",
+      "term": "Peritoneal Absorption"
+    },
+    {
+      "id": "D010597",
+      "term": "Pharmacogenetics",
+      "forms": [
+        "Pharmacogenomics"
+      ]
+    },
+    {
+      "id": "D010599",
+      "term": "Pharmacokinetics",
+      "forms": [
+        "Drug Kinetics"
+      ]
+    },
+    {
+      "id": "D011485",
+      "term": "Protein Binding"
+    },
+    {
+      "id": "D066232",
+      "term": "Pulmonary Elimination"
+    },
+    {
+      "id": "D065590",
+      "term": "Rectal Absorption"
+    },
+    {
+      "id": "D012079",
+      "term": "Renal Circulation",
+      "forms": [
+        "Renal Blood Flow"
+      ]
+    },
+    {
+      "id": "D065667",
+      "term": "Renal Elimination",
+      "forms": [
+        "Renal Excretion"
+      ]
+    },
+    {
+      "id": "D017595",
+      "term": "Renal Plasma Flow"
+    },
+    {
+      "id": "D065608",
+      "term": "Renal Reabsorption",
+      "forms": [
+        "Tubule Reabsorption"
+      ]
+    },
+    {
+      "id": "D065589",
+      "term": "Respiratory Tract Absorption"
+    },
+    {
+      "id": "D065787",
+      "term": "Salivary Elimination"
+    },
+    {
+      "id": "D020123",
+      "term": "Sirolimus",
+      "forms": [
+        "Rapamycin"
+      ]
+    },
+    {
+      "id": "D012869",
+      "term": "Skin Absorption"
+    },
+    {
+      "id": "D065566",
+      "term": "Subcutaneous Absorption"
+    },
+    {
+      "id": "D016559",
+      "term": "Tacrolimus"
+    },
+    {
+      "id": "D053719",
+      "term": "Tandem Mass Spectrometry"
+    },
+    {
+      "id": "D013810",
+      "term": "Therapeutic Equivalency",
+      "forms": [
+        "Bioequivalence"
+      ]
+    },
+    {
+      "id": "D014018",
+      "term": "Tissue Distribution"
+    },
+    {
+      "id": "D014462",
+      "term": "Ultrafiltration"
+    },
+    {
+      "id": "D066228",
+      "term": "Vaginal Absorption"
+    },
+    {
+      "id": "D014640",
+      "term": "Vancomycin"
+    }
+  ],
+  "readingTerms": [
+    {
+      "term": "partition coefficient",
+      "openEnding": true,
+      "forms": [
+        "partition coefficients"
+      ],
+      "reference": "https://goldbook.iupac.org/terms/view/P04437"
+    },
+    {
+      "term": "tissue-to-plasma partition coefficient",
+      "openEnding": true,
+      "forms": [
+        "tissue-to-plasma partition coefficients",
+        "tissue:plasma partition coefficient",
+        "tissue:plasma partition coefficients"
+      ],
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6544603/"
+    },
+    {
+      "term": "octanol-water partition coefficient",
+      "openEnding": true,
+      "forms": [
+        "octanol-water partition coefficients",
+        "octanol/water partition coefficient",
+        "octanol/water partition coefficients",
+        "n-octanol/water partition coefficient",
+        "n-octanol/water partition coefficients"
+      ],
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9748978/"
+    },
+    {
+      "term": "plasma protein binding",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3675752/"
+    },
+    {
+      "term": "iohexol clearance",
+      "openEnding": true,
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4709563/"
+    },
+    {
+      "term": "renal clearance",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6657005/",
+      "openEnding": true
+    },
+    {
+      "term": "hepatic clearance",
+      "koreanReadings": {"hepatic clearance": "간 청소율"},
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6657005/",
+      "openEnding": true
+    },
+    {
+      "term": "intrinsic clearance",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6657005/",
+      "openEnding": true
+    },
+    {
+      "term": "hepatic blood flow",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6657005/"
+    },
+    {
+      "term": "plasma clearance",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6657005/",
+      "openEnding": true
+    },
+    {
+      "term": "tubular secretion",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6657005/"
+    },
+    {
+      "term": "fraction unbound in blood",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6657005/"
+    },
+    {
+      "term": "hepatic intrinsic clearance",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8949582/",
+      "openEnding": true
+    },
+    {
+      "term": "unbound fraction",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8949582/"
+    },
+    {
+      "term": "hepatic blood clearance",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8949582/",
+      "openEnding": true
+    },
+    {
+      "term": "intrinsic metabolic clearance",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8949582/",
+      "openEnding": true
+    },
+    {
+      "term": "well-stirred liver model",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8949582/"
+    },
+    {
+      "term": "volume of distribution",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7779054/"
+    },
+    {
+      "term": "elimination rate constant",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7779054/"
+    },
+    {
+      "term": "maximum plasma concentration",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7779054/",
+      "forms": [
+        "peak plasma concentration"
+      ]
+    },
+    {
+      "term": "area under the concentration-time curve",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7779054/"
+    },
+    {
+      "term": "volume of distribution at steady state",
+      "openEndingForms": ["volume of distribution at steady state"],
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC2883757/",
+      "forms": [
+        "steady-state volume of distribution"
+      ]
+    },
+    {
+      "term": "mean residence time",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC2883757/"
+    },
+    {
+      "term": "noncompartmental analysis",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC2883757/",
+      "forms": [
+        "non-compartmental analysis"
+      ]
+    },
+    {
+      "term": "systemic clearance",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11493447/",
+      "openEnding": true
+    },
+    {
+      "term": "apparent oral clearance",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11493447/",
+      "openEnding": true
+    },
+    {
+      "term": "apparent oral volume of distribution",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11493447/"
+    },
+    {
+      "term": "terminal half-life",
+      "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11493447/",
+      "forms": [
+        "terminal elimination half-life"
+      ]
+    }
+  ],
+  "meshRelease": {
+    "year": 2026,
+    "sourceUrl": "https://nlmpubs.nlm.nih.gov/projects/mesh/MESH_FILES/xmlmesh/desc2026.gz",
+    "xmlSha256": "449792ed59ba4d60035e44724352f7361ec0dc945b67dcd821a50ff32f81bcdb"
+  }
+}
