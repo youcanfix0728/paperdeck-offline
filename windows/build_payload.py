@@ -56,7 +56,7 @@ def build(archive, node, launcher, dependencies):
     for package in sorted((dependencies / site).iterdir()):
         if package.name.startswith(roots) or package.name == 'google':
             add(archive, package, site / package.name)
-    for name in ('translate.py', 'model-profiles.json', 'setup_en_fr.py', 'setup_layout.py', 'scientific_literals.py', 'pdf_math_layout.py', 'pdf_layout_regions.py', 'layout_reading_order.py',
+    for name in ('translate.py', 'model-profiles.json', 'setup_en_fr.py', 'setup_layout.py', 'scientific_literals.py', 'measurement_anchors.py', 'cohort_summary.py', 'pdf_math_layout.py', 'pdf_layout_regions.py', 'layout_reading_order.py',
                  'terminology.py', 'mesh_terms.json', 'mesh_catalog.py', 'mesh-2026.sqlite'):
         relative = Path('translation-local') / name
         add(archive, ROOT / relative, relative)

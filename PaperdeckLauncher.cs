@@ -9,8 +9,9 @@ using System.Windows.Forms;
 
 internal static class PaperdeckLauncher
 {
-    private const string Address = "http://localhost:4173/";
-    private const string LocalAddress = "http://127.0.0.1:4173/";
+    private static int Port = 4173;
+    private static string Address { get { return "http://localhost:" + Port + "/"; } }
+    private static string LocalAddress { get { return "http://127.0.0.1:" + Port + "/"; } }
 
     private static string OfferPdf(string filePath)
     {
@@ -66,7 +67,7 @@ internal static class PaperdeckLauncher
         catch (WebException)
         {
             foreach (var endpoint in IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())
-                if (endpoint.Port == 4173) return ServerStatus.PortInUse;
+                if (endpoint.Port == Port) return ServerStatus.PortInUse;
             return ServerStatus.Offline;
         }
     }
@@ -131,26 +132,26 @@ internal static class PaperdeckLauncher
             if (!version.Success) throw new IOException("설치 버전을 확인할 수 없습니다.");
             string expectedVersion = version.Groups[1].Value;
             var status = CheckServer(expectedVersion);
-            if (checkOnly) return File.Exists(script) && node != null && status == ServerStatus.Ready ? 0 : 1;
-            if (status == ServerStatus.OtherVersion)
+            // Do not stop an older reader or send the new document to that instance.
+            if (status != ServerStatus.Ready)
             {
-                // Prototype installs placed their bundled executable under this versioned root.
-                var legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                          "Paperdeck", "0.2.0.2");
-                StopBundledServer(legacy);
-                status = CheckServer(expectedVersion);
+                Port = 42719;
+                var alternate = CheckServer(expectedVersion);
+                if (alternate == ServerStatus.Ready || status != ServerStatus.Offline) status = alternate;
+                else Port = 4173;
             }
+            if (checkOnly) return File.Exists(script) && node != null && status == ServerStatus.Ready ? 0 : 1;
             if (status == ServerStatus.OtherVersion)
                 throw new IOException("이전 Paperdeck 서버를 종료한 뒤 새 버전을 실행하세요.");
             if (status == ServerStatus.PortInUse)
-                throw new IOException("다른 프로그램이 Paperdeck의 4173 포트를 사용 중입니다.");
+                throw new IOException("다른 프로그램이 Paperdeck의 4173, 42719 포트를 사용 중입니다.");
             if (status == ServerStatus.Offline)
             {
                 if (!File.Exists(script)) throw new IOException("Paperdeck 설치 파일을 다시 실행하세요.");
                 if (node == null) throw new IOException("Paperdeck 실행 환경이 없습니다. 다시 설치하세요.");
                 var start = new ProcessStartInfo(node, "\"" + script + "\"");
                 start.WorkingDirectory = root;
-                start.EnvironmentVariables["PORT"] = "4173";
+                start.EnvironmentVariables["PORT"] = Port.ToString();
                 start.UseShellExecute = false;
                 start.CreateNoWindow = true;
                 using (Process child = Process.Start(start))

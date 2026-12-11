@@ -1,7 +1,7 @@
 {
   "name": "paperdeck-local",
   "private": true,
-  "version": "1.0.0-rc.7",
+  "version": "1.0.0-rc.19",
   "type": "module",
   "scripts": {
     "start": "node launcher.mjs",
