@@ -1,6 +1,6 @@
 {
   "source": "U.S. National Library of Medicine, Medical Subject Headings",
-  "version": "MeSH-2026-paperdeck-reading-3",
+  "version": "MeSH-2026-paperdeck-reading-4",
   "termsOfUse": "https://www.nlm.nih.gov/databases/download/terms_and_conditions_mesh.html",
   "terms": [
     {
@@ -158,6 +158,7 @@
     {
       "id": "D005919",
       "term": "Glomerular Filtration Rate",
+      "paperdeckOutputForms": ["사구체 여과율", "사구체 여과 속도"],
       "openEnding": true
     },
     {
@@ -391,6 +392,7 @@
   "readingTerms": [
     {
       "term": "partition coefficient",
+      "paperdeckOutputForms": ["분배계수", "분할계수", "파티션계수"],
       "openEnding": true,
       "forms": [
         "partition coefficients"
@@ -421,6 +423,7 @@
     },
     {
       "term": "plasma protein binding",
+      "paperdeckOutputForms": ["혈장 단백질 결합", "혈장 단백 결합"],
       "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3675752/"
     },
     {

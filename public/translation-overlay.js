@@ -430,6 +430,7 @@ export function paintTranslationLayer(layer, paragraphs, lines, width, height, t
     for (const row of ready) if (row.layout) row.layout = fit(row, .96) || row.layout;
   }
   const occupied = [...pinned];
+  const placed = new Set();
   const reserve = layout => occupied.push(...layout.covers.map(box => ({ left: box.left, top: box.top,
     right: box.left + box.width, bottom: box.top + box.height })));
   for (const row of ready) if (row.layout) reserve(row.layout);
@@ -442,6 +443,7 @@ export function paintTranslationLayer(layer, paragraphs, lines, width, height, t
       continue;
     }
     if (!standard) reserve(layout);
+    if (layout.runs.length || layout.scroll) placed.add(block.id);
     for (const box of layout.covers) {
       const mask = document.createElement('span');
       mask.className = 'translation-cover';
@@ -484,12 +486,21 @@ export function paintTranslationLayer(layer, paragraphs, lines, width, height, t
     }
     if (review) appendDetails(fragment, block, width, height, () => onDetails(block.id), true);
   }
+  // Keep the old column's source visible until the relocated sentence is
+  // actually readable in the next column.
+  for (const { block } of ready) {
+    if (!block.columnTailAt || placed.has(block.columnTailAt)) continue;
+    for (const node of [...background.children, ...fragment.children]) {
+      if (node.dataset.blockId === block.id) node.remove();
+    }
+    overflow.push(block.id);
+  }
   layer.replaceChildren(background, fragment);
   return overflow;
 }
 
-function appendDetails(fragment, block, width, height, onClick, review) {
-  const first = block.lines[0];
+export function appendDetails(fragment, block, width, height, onClick, review) {
+  const first = block.lines?.[0] || block;
   const button = fragment.ownerDocument.createElement('button');
   button.type = 'button';
   button.className = 'translation-details';
@@ -500,7 +511,10 @@ function appendDetails(fragment, block, width, height, onClick, review) {
   if (review) {
     button.classList.add('translation-review-mark');
     button.textContent = '?';
-    button.style.cssText = `left:${Math.max(0, left - 15)}px;top:${top}px`;
+    // A translated paragraph can use the column edge even when the first
+    // source line is indented. Keep the review button outside that text.
+    const margin = Math.min(left, ...(block.lines || []).map(line => line.x));
+    button.style.cssText = `left:${Math.max(0, margin - 15)}px;top:${top}px`;
   } else {
     button.style.cssText = `left:${left}px;top:${top}px;width:${Math.min(width, first.x + first.width) - left}px;height:${Math.min(height, first.bottom) - top}px`;
   }

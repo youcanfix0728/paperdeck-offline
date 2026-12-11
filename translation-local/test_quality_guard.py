@@ -4,9 +4,105 @@ from unittest.mock import patch
 
 from translate import measurement_list, preserves_source_literals, normalize_paper_terms, retry_clauses, study_arm_names, normalize_title, rejection_reason, restore_experimental_context, sentences, title_input, translate
 from scientific_literals import compile_terms, protect_literals, restore_literals
+from translate import model_input, timing_list, quantities, preserves_dose_subjects
 
 
 class QualityGuardTests(unittest.TestCase):
+    def test_parallel_percentages_exclude_model_ids_and_detect_swaps(self):
+        source = 'The rates were 65.2% for ABC 4 and 72.5% for ABC 8.'
+        good = '비율은 ABC 4의 경우 65.2%, ABC 8의 경우 72.5%였다.'
+        self.assertIsNone(rejection_reason(source, good))
+        self.assertIsNotNone(rejection_reason(source, good.replace('ABC 4', 'ABC X').replace('ABC 8', 'ABC 4').replace('ABC X', 'ABC 8')))
+        self.assertEqual(quantities('5 and 8%'), quantities('5% 및 8%'))
+
+    def test_numbered_labels_keep_their_own_rates_in_korean_parallel_lists(self):
+        source = 'The rates were 65.2% for ABC 4, 72.5% for ABC 8 and 36% for SYS 2.'
+        target = 'SYS 2, ABC 4 및 ABC 8의 비율은 각각 36%, 65.2%와 72.5%였다.'
+        self.assertIsNone(rejection_reason(source, target))
+        swapped = target.replace('36%, 65.2%', '65.2%, 36%')
+        self.assertEqual(rejection_reason(source, swapped), 'scientific_context_missing')
+        self.assertIsNotNone(rejection_reason(source, target.replace(' 및 ABC 8', '')))
+
+    def test_attributive_clocks_and_dose_subjects(self):
+        self.assertEqual(quantities('a 6-hour and a 25-minute infusion'), quantities('6시간과 25분 주입'))
+        self.assertNotEqual(quantities('a 6-hour infusion'), quantities('6분 주입'))
+        self.assertEqual(quantities('2-6 hours'), quantities('2 h to 6 h'))
+        source = '7 mg/kg in mouse and 15 mg/kg in dog'
+        self.assertTrue(preserves_dose_subjects(source, '개에게 15 mg/kg, 생쥐에게 7 mg/kg 투여했다.'))
+        self.assertFalse(preserves_dose_subjects(source, '개에게 7 mg/kg, 생쥐에게 15 mg/kg 투여했다.'))
+
+    def test_pdf_hyphen_bullet_is_normalized_only_between_words(self):
+        self.assertEqual(model_input('Chemistry ⁃ Analytical Methods'), 'Chemistry - Analytical Methods')
+        self.assertEqual(model_input('⁃ 15 mg'), '⁃ 15 mg')
+        self.assertEqual(model_input('5 ⁃ 6'), '5 ⁃ 6')
+
+    def test_recruitment_keeps_calendar_date_components_and_asa_grades(self):
+        source = ('40 adults with ASA II ~ Ⅲ grade who had a prior procedure were recruited '
+                  'between 12 March 2023 and 8 June 2024 at the study hospital.')
+        prepared = model_input(source)
+        self.assertIn('From 12 March 2023 to 8 June 2024,', prepared)
+        self.assertIn('ASA grades II to III', prepared)
+        self.assertTrue(prepared.endswith('They had a prior procedure.'))
+        good = ('2023년 3월 12일부터 2024년 6월 8일까지 연구 병원에서 ASA II~III등급 성인 '
+                '40명을 모집했습니다. 이전 시술을 받은 대상자입니다.')
+        self.assertIsNone(rejection_reason(source, good))
+        self.assertEqual(rejection_reason(source, good.replace('3월 12일', '6월 12일').replace('6월 8일', '3월 8일')),
+                         'number_changed')
+        self.assertEqual(rejection_reason(source, good.replace('II~III', 'II~IV')), 'notation_changed')
+        self.assertEqual(rejection_reason(source, good.replace('모집', '검토')), 'scientific_context_missing')
+
+
+    def test_thresholds_keep_their_direction_measure_and_unit(self):
+        source = 'With SBP ≥ 155 mmHg and DBP ≤ 72 mmHg, monitoring was repeated.'
+        good = 'SBP 155 mmHg 이상이고 DBP 72 mmHg 이하이면 관찰을 반복했다.'
+        self.assertIsNone(rejection_reason(source, good))
+        for bad in [good.replace('이상', '초과'), good.replace('mmHg', 'mg'),
+                    good.replace('SBP', 'TMP').replace('DBP', 'SBP').replace('TMP', 'DBP')]:
+            self.assertIsNotNone(rejection_reason(source, bad))
+        self.assertIsNotNone(rejection_reason('The readings were < 35% and > 70%.',
+                                              '측정치는 > 35% 및 < 70%였다.'))
+
+    def test_masked_dose_keeps_the_unchanged_fraction(self):
+        for token in ('PXQ0003', 'QZX0007'):
+            masked = f'PXQ0001 = PXQ0002 × the fraction of the {token} excreted unchanged'
+            self.assertEqual(model_input(masked), f'PXQ0001 = PXQ0002 × the fraction of {token} that is excreted in unchanged form')
+        negated = 'the fraction of the PXQ0003 not excreted unchanged'
+        self.assertEqual(model_input(negated), negated)
+
+    def test_verbal_product_and_speed_qualifier(self):
+        definition = 'Hepatic clearance is the fraction of tracer recovered multiplied by the total clearance.'
+        self.assertEqual(model_input(definition), 'Hepatic clearance = total clearance × the fraction of tracer recovered.')
+        negative = definition.replace('recovered multiplied', 'recovered not multiplied')
+        self.assertEqual(model_input(negative), negative)
+        quantity = 'Drug input into the bloodstream was 20 mg.'
+        self.assertEqual(model_input(quantity), quantity)
+        rate = 'Drug input into the bloodstream, however slow, was recorded.'
+        self.assertIn('rate at which the drug enters the bloodstream', model_input(rate))
+
+    def test_systemic_plasma_is_not_a_tissue_measurement(self):
+        source = 'We measured systemic plasma levels before dosing.'
+        self.assertEqual(rejection_reason(source, '투여 전에 조직 혈장 수준을 측정했다.'), 'scientific_context_missing')
+        self.assertIsNone(rejection_reason(source, '투여 전에 전신 혈장 농도를 측정했다.'))
+        self.assertIsNone(rejection_reason('We measured tissue levels and systemic plasma levels.',
+                                          '조직 혈장 수준과 전신 혈장 농도를 측정했다.'))
+
+    def test_figure_number_repair_requires_unique_source_number(self):
+        self.assertEqual(normalize_paper_terms('Shown in Figure 9.', '숫자 9.에서 볼 수 있다.'), '그림 9에서 볼 수 있다.')
+        self.assertEqual(normalize_paper_terms('Figure 9 has 9 points.', '그림 9에는 숫자 9가 표시된다.'),
+                         '그림 9에는 숫자 9가 표시된다.')
+
+    def test_equal_number_counts_do_not_validate_swapped_comparison_values(self):
+        source = 'AX showed a higher effect than BX on the marker, with a ratio of 2.4 versus 1.7 for BX.'
+        correct = 'AX는 BX보다 효과가 컸으며 AX의 경우 2.4, BX의 경우 1.7이었다.'
+        swapped = 'AX는 BX보다 효과가 컸으며 AX의 경우 1.7, BX의 경우 2.4였다.'
+        self.assertIsNone(rejection_reason(source, correct))
+        self.assertEqual(rejection_reason(source, swapped), 'scientific_context_missing')
+
+    def test_inhibitor_contrast_requires_both_conditions(self):
+        source = 'The model predicted exposure with and without ABC inhibitors.'
+        self.assertEqual(rejection_reason(source, '모델은 ABC 억제제가 있는 조건에서 노출을 예측했다.'),
+                         'scientific_context_missing')
+        self.assertIsNone(rejection_reason(source, '모델은 ABC 억제제가 있는 조건과 없는 조건에서 노출을 예측했다.'))
 
     def test_figure_reference_number_is_not_a_conjoined_percentage(self):
         source = 'As shown in Figures 3B, D and Table 5, 42.5% of cases fell in the expected interval.'
@@ -44,6 +140,30 @@ class QualityGuardTests(unittest.TestCase):
         self.assertEqual(values, 'a. 120 mg LD + 40 mg (4시간 간격); b. 90 mg LD + 30 mg (15분 간격).')
         self.assertIsNone(measurement_list(source.replace('30 mg every', 'a reduced amount every')))
         self.assertIsNone(rejection_reason(source, '두 요법을 평가했습니다: ' + values))
+
+    def test_timing_list_retries_each_event_with_its_own_time_and_label(self):
+        source = ('The signal was recorded before calibration (T0), 2 min after heating and before mixing (T1), '
+                  'and 7 min before cooling (T2).')
+        outputs = {
+            'The signal was recorded at the following time points.': '신호를 다음 시점에 기록했습니다.',
+            'calibration': '교정',
+            'heating': '가열',
+            'mixing': '혼합',
+            'cooling': '냉각',
+        }
+        tokenizer = SimpleNamespace(encode=lambda text: [text], id_to_piece=lambda text: text,
+                                    decode=lambda tokens: tokens[0])
+        engine = SimpleNamespace(translate_batch=lambda rows, **_: [
+            SimpleNamespace(hypotheses=[[outputs.get(row[0], '신호를 교정 전에 기록했습니다.')]])
+            for row in rows
+        ])
+        with patch('translate.model', return_value=(tokenizer, tokenizer, engine)):
+            result = translate([{'id': 'paragraph-1', 'text': source}])
+        self.assertEqual(result['issues'], [])
+        self.assertEqual(result['translations'][0]['translation'],
+                         '신호를 다음 시점에 기록했습니다: 교정 전(T0); 가열 2분 후 및 혼합 전(T1); 냉각 7분 전(T2).')
+        self.assertIsNone(timing_list(source.replace('(T2)', '(T1)')))
+        self.assertIsNone(timing_list(source.replace('before cooling', 'before cooling, pending approval')))
 
     def test_sentence_boundary_can_precede_a_sample_size_but_not_a_decimal_or_abbreviation(self):
         source = 'See Fig. 2 for details. 825 adults were recruited. The mean was 2.5 minutes.'
@@ -526,11 +646,13 @@ class QualityGuardTests(unittest.TestCase):
         engine = SimpleNamespace(translate_batch=lambda rows, **_: [
             SimpleNamespace(hypotheses=[[outputs[row[0]]]]) for row in rows
         ])
+        blocks = [
+            {'id': 'partial', 'text': 'Use 50 µL. Mix the sample.'},
+            {'id': 'skipped', 'text': 'Use reference R-122798.'},
+        ]
         with patch('translate.model', return_value=(source, target, engine)):
-            result = translate([
-                {'id': 'partial', 'text': 'Use 50 µL. Mix the sample.'},
-                {'id': 'skipped', 'text': 'Use reference R-122798.'},
-            ])
+            result = translate(blocks)
+            reader = translate(blocks, include_drafts=True)
         self.assertEqual(result['translations'], [])
         self.assertEqual(result['partial'], [])
         self.assertEqual(result['skipped'], ['partial', 'skipped'])
@@ -538,6 +660,30 @@ class QualityGuardTests(unittest.TestCase):
             {'id': 'partial', 'sentence': 1, 'reason': 'quantity_or_unit_changed'},
             {'id': 'skipped', 'sentence': 1, 'reason': 'identifier_changed'},
         ])
+        self.assertEqual(reader['skipped'], [])
+        self.assertEqual(reader['partial'], ['partial', 'skipped'])
+        self.assertEqual(reader['issues'], result['issues'])
+        self.assertEqual(reader['translations'], [
+            {'id': 'partial', 'translation': '50 mL를 사용한다. 시료를 섞는다.'},
+            {'id': 'skipped', 'translation': '표준 R-12798을 사용한다.'},
+        ])
+
+    def test_reader_does_not_draw_broken_formula_markers_as_korean(self):
+        source = SimpleNamespace(encode=lambda text: [text])
+        target = SimpleNamespace(id_to_piece=lambda text: text, decode=lambda tokens: tokens[0])
+        def decode(rows, **kwargs):
+            return [SimpleNamespace(hypotheses=[[
+                '측정한 식은 PXM9999로 제시했습니다.' if 'PXM' in row[0] else '조건을 설명했습니다.'
+            ]]) for row in rows]
+        engine = SimpleNamespace(translate_batch=decode)
+        with patch('translate.model', return_value=(source, target, engine)):
+            result = translate([{'id': 'p', 'text': 'The measured expression is PXM0001. The condition is described.'}],
+                               include_drafts=True)
+        self.assertEqual(result['partial'], ['p'])
+        shown = result['translations'][0]['translation']
+        self.assertIn('PXM0001', shown)
+        self.assertIn('조건을 설명했습니다.', shown)
+        self.assertNotIn('PXM9999', shown)
 
 
 if __name__ == '__main__':

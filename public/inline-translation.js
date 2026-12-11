@@ -192,12 +192,13 @@ export function fitInlineBlocks(layer, blocks, results, partial, language) {
   const cache = cachedInk.get(canvas);
   for (const block of blocks) {
     const saved = results.get(block.id);
-    if (!saved || partial.has(block.id)) continue;
+    if (!saved) continue;
     const slots = [...saved.matchAll(slotId)].map(match => Number(match[1])).sort((a, b) => a - b);
     if (slots.length !== block.formulas.length || slots.some((slot, index) => slot !== index + 1)) continue;
     const [x, y, right, bottom] = block.textBox;
     const node = owner.createElement('div');
     node.className = 'translated-line inline-translation';
+    if (partial.has(block.id)) node.classList.add('translation-review-text');
     node.dataset.blockId = block.id;
     const usableWidth = right - x;
     const usableHeight = bottom - y;

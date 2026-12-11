@@ -15,6 +15,8 @@ CHEMICAL_LABEL = r"\b[A-Z]{1,8}\d*[-‐‑–]\d+\s*\(\s*[NOPS]\s*-\s*(?:[^()\n]
 PK_SYMBOL = r"(?<![A-Za-z0-9_])(?:AUC\s*(?:∞|inf|end)|[Ct]\s*max|t\s*half|k\s*el|V\s*d)(?![A-Za-z0-9_])"
 WEB_URL = r"https?://[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:[/?#](?:[A-Za-z0-9._~:/?#@!$&'*+,;=%-]*[A-Za-z0-9_~/#=&%+-])?)?"
 _UNIT = r"(?:[µμmnpf]?(?:mol|g|L|l)|kg|cm|mm|min|m|h|s|cells?)(?:[²³]|\^[23]|⁻¹|\^\s*[−-]\s*1)?"
+THRESHOLD_UNIT = rf"(?:%|(?:mm\s*Hg|years?|months?|weeks?|days?|minutes?|seconds?|hours?|{_UNIT})(?:\s*/\s*{_UNIT}){{0,3}}(?![A-Za-z]))"
+THRESHOLD = re.compile(rf"(?<![-=<>])(?P<op><=|>=|[<>≤≥])\s*(?P<value>{_NUMBER})(?:\s*(?P<unit>{THRESHOLD_UNIT}))?")
 _AUTHOR = r"[A-ZÀ-ÖØ-Þ][\w'’‐-]+"
 _CITATION = rf"{_AUTHOR}(?:\s+(?:and\s+{_AUTHOR}|et\s+al\.))?,\s*(?:18|19|20)\d{{2}}[a-z]?"
 _SYMBOL = r"[A-Za-zσ][A-Za-z0-9]{0,5}(?:_\{[A-Za-z0-9_,⋅·/-]+\}|∗)"
@@ -44,7 +46,7 @@ _EXPRESSION = re.compile(
     rf"|{GLYCAN_LITERAL}"
     rf"|{CHEMICAL_LABEL}"
     rf"|(?<![\w.])(?:[<>≤≥]\s*)?{_NUMBER}\s*/\s*{_NUMBER}\s*mm\s*Hg(?![A-Za-z])"
-    rf"|[<>≤≥]\s*{_NUMBER}\s*(?:years?|months?|weeks?|days?|minutes?|seconds?|hours?|min|h|s)\b"
+    rf"|{THRESHOLD.pattern}"
     rf"|{MULTIPART_RATIO}"
     rf"|(?:{SCIENTIFIC_RELATION})"
     rf"|\(\s*{PK_SYMBOL}\s*\)"

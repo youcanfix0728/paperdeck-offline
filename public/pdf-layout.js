@@ -1,4 +1,4 @@
-import { inlinePieceTokens, joinPdfTokens, repairInlineNotation } from './pdf-inline.js';
+import { inlinePieceTokens, joinPdfTokens, repairInlineNotation, keepWrappedHyphen } from './pdf-inline.js';
 
 const sectionHeading = /^(?:(?:\d+(?:\.\d+)*)[.\s|│]+)?(?:abstract|author summary|introduction|background|(?:materials and )?methods|results(?: and discussion)?|discussion|conclusions?|limitations?|mechanistic study|nomenclature|model equations|statistical analysis)\s*[:.]?$/i;
 const brokenLigatures = [
@@ -6,7 +6,7 @@ const brokenLigatures = [
   [/\b(in)\s+(fl)\s+(?=uenc\w*\b|ammat\w*\b)/gi, '$1$2'],
   [/\b(ef|in)\s+(fl)\s+(?=ux\b)/gi, '$1$2'],
   [/\b(ef)\s+(fi)\s+(?=cac\w*\b|cien\w*\b)/gi, '$1$2'],
-  [/\b(speci|signi|identi|classi|modi|veri|quanti|certi|insuf|suf)\s+(fi)\s+(?=\w)/gi, '$1$2'],
+  [/\b(speci|signi|identi|classi|modi|veri|quanti|quali|certi|insuf|suf)\s+(fi)\s+(?=\w)/gi, '$1$2'],
   [/\b(pro|bio|micro)\s+(fi)\s+(?=les?\b|lm\w*\b)/gi, '$1$2'],
   [/\b(fi)\s+(?=t(?:s|ted|ting)?\b)/gi, '$1'],
 ];
@@ -106,12 +106,89 @@ function pinDetectedMath(pieces, regions, viewport, formulas) {
   return pieces.filter(piece => !claimed.has(piece)).concat(synthetic);
 }
 
+// Some PDFs typeset the unit after a prose measurement as a small stacked fraction.
+// Attach its two glyph runs before the baseline grouper makes three separate rows.
+function attachStackedUnits(pieces) {
+  const units = pieces.filter(piece => /^(?:[kmunpµμ]?(?:g|L|l|mol)|kg|dL|h|min|s|day)$/u.test(piece.text));
+  if (units.length < 2) return pieces;
+  const consumed = new Set();
+  for (const value of pieces) {
+    if (!/(?:^|\s|\()[-−+]?\d+(?:[.,]\d+)?$/u.test(value.text)) continue;
+    const em = value.height, edge = value.x + value.width;
+    const nearby = units.filter(unit => !consumed.has(unit) && unit.height <= .86 * em &&
+      unit.height >= .48 * em && unit.x >= edge - .05 * em && unit.x <= edge + .85 * em);
+    const above = nearby.filter(unit => value.y - unit.y >= .17 * em && value.y - unit.y <= .73 * em);
+    const below = nearby.filter(unit => unit.y - value.y >= .14 * em && unit.y - value.y <= .68 * em);
+    if (above.length !== 1 || below.length !== 1) continue;
+    const [num] = above, [den] = below;
+    if (Math.abs(num.x + num.width / 2 - den.x - den.width / 2) > .24 * em ||
+        Math.abs(num.height - den.height) > .14 * em) continue;
+    // A script or another variable touching either unit belongs to a more
+    // complex expression; collapsing only two glyphs would change its meaning.
+    const right = Math.max(num.x + num.width, den.x + den.width);
+    if (pieces.some(piece => piece !== num && piece !== den && piece !== value &&
+        piece.x >= edge - .05 * em && piece.x < right + .22 * em &&
+        piece.y >= num.y - .55 * em && piece.y <= den.y + .2 * em &&
+        /[\p{L}\p{N}+*/−=]/u.test(piece.text))) continue;
+    const prose = piece => /[a-z]{3,}\s+[a-z]{2,}/iu.test(piece.text);
+    if (!prose(value) && !pieces.some(piece => prose(piece) && Math.abs(piece.y - value.y) < .15 * em &&
+        piece.x < edge + 5 * em && piece.x + piece.width > value.x - 5 * em)) continue;
+    value.text += ' ' + num.text + '/' + den.text;
+    value.width = right - value.x;
+    value.ascent = Math.max(value.ascent, (value.y - num.y + num.height * num.ascent) / em);
+    value.descent = Math.max(value.descent, (den.y - value.y + den.height * den.descent) / em);
+    consumed.add(num);
+    consumed.add(den);
+  }
+  return pieces.filter(piece => !consumed.has(piece));
+}
+
+// Identify a real column gap wherever it falls on the page. A single large
+// word space inside justified prose is insufficient evidence for a column.
+function columnBoundary(pieces, regions, {width, height}) {
+  const boxes = regions.filter(r => r.score >= .83 && /^(?:abstract|content|text|paragraph_title|footnote)$/u.test(r.role))
+    .map(({box:[l,t,r,b]}) => ({l:l*width, t:t*height, r:r*width, b:b*height}));
+  const owners = new Map();
+  const owner = p => {
+    if (owners.has(p)) return owners.get(p);
+    const cy = p.y - p.height * .4;
+    const hits = boxes.filter(b => cy >= b.t && cy <= b.b &&
+      Math.min(b.r, p.x + p.width) - Math.max(b.l, p.x) >= p.width * .82);
+    const best = hits.sort((a,b) => a.r-a.l - (b.r-b.l))[0];
+    owners.set(p, best);
+    return best;
+  };
+  const wide = pieces.filter(p => p.width >= width * .105 && /[A-Za-z]{2,}\s+[A-Za-z]{2}/u.test(p.text));
+  return (left, right, first, gap) => {
+    const em = Math.max(left.height, right.height);
+    if (gap < .48 * em || right.x < width * .16 || right.x > width * .86) return false;
+    const a = owner(left), b = owner(right);
+    if (a && b) {
+      if (a === b) return false;
+      if (a.r <= b.l + .22 * em && a.r-a.l > width * .085 && b.r-b.l > width * .085) return true;
+    }
+    if (gap < .70 * em || left.x+left.width-first.x < width * .105 || right.width < width * .105) return false;
+    // With no model boxes, require repeated aligned prose on BOTH sides,
+    // at different baselines near the gap. A prose run crossing the proposed
+    // boundary in this band contradicts a gutter.
+    const cut = right.x - gap / 2;
+    const neighbors = wide.filter(p => Math.abs(p.y-right.y) <= 7*em && Math.abs(p.y-right.y) > .45*em);
+    if (neighbors.some(p => p.x < cut - em && p.x + p.width > cut + em)) return false;
+    const repeated = x => {
+      const ys = [];
+      for (const p of neighbors) if (Math.abs(p.x-x) < .48*em && !ys.some(y => Math.abs(y-p.y)<.6*em)) ys.push(p.y);
+      return ys.length >= 3;
+    };
+    return repeated(first.x) && repeated(right.x);
+  };
+}
+
 // PDF.js text coordinates are viewport coordinates. Keep geometry and reading
 // order separate so two columns sharing a baseline are never joined together.
 export function extractLines(items, page, viewport, transform, styles = {}, regions = [], formulas = new Map(), captureInlineMath = true) {
   let pieces = [];
   for (const item of items) {
-    const text = item.str?.trim();
+    const text = item.str?.trim().replace(/[\uFB00-\uFB06]/gu, glyph => glyph.normalize('NFKC'));
     if (!text) continue;
     const t = transform(viewport.transform, item.transform);
     const height = Math.max(5, Math.hypot(t[2], t[3]));
@@ -123,19 +200,43 @@ export function extractLines(items, page, viewport, transform, styles = {}, regi
       ascent: Math.max(.91, Math.min(font?.ascent || 0, 1.1)),
       descent: Math.max(.26, Math.min(-(font?.descent || 0), .4)),
       serif: /(^|,\s*)serif\b/i.test(font?.fontFamily || ''),
-      bold: Boolean(item.bold),
+      bold: Boolean(item.bold), leadingSpace: /^\s/u.test(item.str), trailingSpace: /\s$/u.test(item.str),
       repaired: item.repaired === true,
     });
   }
   if (captureInlineMath && regions.some(region => region.role === 'inline_formula')) {
     pieces = pinDetectedMath(pieces, regions, viewport, formulas);
   }
+  pieces = attachStackedUnits(pieces);
   const body = regions.filter(region => region.score >= .9 && /^(?:text|content|abstract)$/.test(region.role));
   const words = /[A-Za-z]{2,}.*[A-Za-z]{2,}/;
   // Join superscript letter labels to the adjacent baseline run. The visible
   // glyph box stays at its original y; only its reading-order row moves.
   const byX = [...pieces].sort((a, b) => a.x - b.x);
   for (const [index, piece] of byX.entries()) {
+    // Statistics may occupy a numeric line with almost no prose. Attach the
+    // exponent while glyph coordinates still share the same coordinate system.
+    // A reference after an author/name is not a statistic. For ambiguous I/R/H
+    // require either statistical punctuation on the right or explicit context.
+    if (/^[23]$/u.test(piece.text)) {
+      const near = byX.filter(base => {
+        if (base === piece || base.formula || piece.formula) return false;
+        const em = base.height, gap = piece.x - base.x - base.width, dy = base.y - piece.y;
+        return gap >= -.12 * em && gap <= .22 * em && dy >= .16 * em && dy <= .73 * em &&
+          piece.height <= .85 * em && /(?:^|[^\p{L}\d])(?:I|R|r|H|χ|η|τ)$/u.test(base.text);
+      });
+      if (near.length === 1) {
+        const base = near[0], em = base.height, end = piece.x + piece.width;
+        const right = byX.find(p => p !== piece && p.x >= end - em * .12 && p.x <= end + em * .65 &&
+          Math.abs(p.y - base.y) < em * .19 && /^(?:[=<>≤≥:]|statistic\b|test\b|values?\b)/iu.test(p.text));
+        const label = /\b(?:group|stage|class|type|phase|part|appendix|arm|figure|table)\s+I$/iu.test(base.text);
+        if (!label && (right || /(?:heterogeneity|coefficient|statistic|variance|95\s*%\s*CI)/iu.test(base.text))) {
+          piece.rowY = base.y;
+          piece.script = piece.text === '2' ? '²' : '³';
+          continue;
+        }
+      }
+    }
     const script = /^([A-Z]{2,8})(\d{1,3})?$/u.exec(piece.text);
     if (!script || piece.bold) continue;
     for (let i = index - 1; i >= 0; i--) {
@@ -166,6 +267,7 @@ export function extractLines(items, page, viewport, transform, styles = {}, regi
     row.pieces.push(piece);
   }
   const lines = [];
+  const distinctColumns = columnBoundary(pieces, regions, viewport);
   for (const row of rows) {
     const sorted = row.pieces.sort((a, b) => a.x - b.x);
     let group = [];
@@ -180,7 +282,7 @@ export function extractLines(items, page, viewport, transform, styles = {}, regi
       const heading = numberedSmallCapsHeading(group, height);
       const alphabetic = group.filter(piece => /[A-Za-z]{2}/u.test(piece.text) && !piece.script && !piece.formula);
       const bold = alphabetic.length > 0 && alphabetic.every(piece => piece.bold);
-      lines.push({ x, y: row.y, baseline: font.y, width: right - x, height, top, bottom, serif: font.serif, bold, page, pieces: group,
+      lines.push({ x, y: group.length === sorted.length ? row.y : rowY(font), baseline: font.y, width: right - x, height, top, bottom, serif: font.serif, bold, page, pieces: group,
         repaired: heading !== null || group.some((piece) => piece.repaired),
         text: repairLigatures((heading || joinPdfTokens(inlinePieceTokens(group, font.y, height))).replace(/\s+/g, ' ')) });
       group = [];
@@ -210,7 +312,7 @@ export function extractLines(items, page, viewport, transform, styles = {}, regi
           return centerY >= top && centerY <= bottom && previous.x >= left * viewport.width - 2 &&
             piece.x + piece.width <= right * viewport.width + 2;
         });
-      if (isolatedGlyph || crossesGutter ||
+      if (isolatedGlyph || crossesGutter || (previous && distinctColumns(previous, piece, group[0], gap)) ||
           (previous && !sentenceOpener && !justifiedProse && gap > gapLimit)) flush();
       group.push(piece);
       if (isolatedGlyph) flush();
@@ -230,6 +332,11 @@ const detachedPkIndices = /^(?:int|[A-Z])(?:\s*,\s*(?:[A-Z]|[a-z]{1,4})){2,4}$/u
 export function isFormula(text) {
   const compact = text.trim();
   if (isSectionSampleSize(compact)) return false;
+  // A closing statistical parenthesis can continue from the previous line
+  // or end just before the next sentence. A standalone P-value is still math.
+  if (/\bp\s*[=<>≤≥]\s*(?:\d*\.\d+|\d+)\s*\)/i.test(compact) &&
+      (/\b(?:compared (?:with|to)|higher than|lower than)\b/i.test(compact) ||
+       /\)\.\s+[A-Z][a-z]{2,}\b/.test(compact) && /±|\bCI\b/.test(compact))) return false;
   const letters = (compact.match(/[A-Za-z]/g) || []).length;
   const hasOperator = /[=∑∫√≈≤≥×÷¼½¾]|(?:^|\s)[+−](?=\s|$)/.test(compact);
   const controlOperators = (compact.match(/[\x00-\x08\x0b-\x1f]/g) || []).length;
@@ -332,6 +439,14 @@ export function paragraphsFromLines(lines, pageWidth, protectedLines = new Map()
       const continuation = dy < prev.height * 1.7 &&
         Math.abs(line.x - prev.x) < prev.height * .45;
       const lastText = inlineRows.get(prev.id)?.text || prev.text;
+      // An indented first line can sit across a grid boundary from its own
+      // continuation. Require a common detected block and an unfinished phrase.
+      const owner = modelOwners.get(prev.id);
+      const sameTextBlock = owner && owner === modelOwners.get(line.id);
+      const hangingPhrase = sameTextBlock && /^[a-z]/u.test(readingRow.text) &&
+        ((paragraph.lines.length === 1 && line.x < prev.x && prev.x < line.x + line.width &&
+          /\b(?:by|of|in|the|and|with|from|to|for)$/iu.test(lastText)) ||
+         (paragraph.lines.length > 1 && continuation && !/[.!?:]$/u.test(lastText)));
       const inlineList = /\b(?:components?|elements?)\s*:\s*$/i.test(lastText) && /^[a-z]/.test(line.text) &&
         Math.abs(line.x - prev.x) < prev.height * .4 && dy < prev.height * 1.35;
       const carriesValue = /\([^()]*=\s*[-+−]?\d[^()]*[,;]\s*[A-Za-z -]+:\s*$/.test(lastText) &&
@@ -339,7 +454,7 @@ export function paragraphsFromLines(lines, pageWidth, protectedLines = new Map()
       const endsSentence = !inlineList && !carriesValue && /[.!?。:]\s*(?:\[\d+(?:\s*[,–-]\s*\d+)*\]\s*)*$/.test(lastText.trim()) &&
         !/^[a-z]/.test(line.text);
       if (dy > 0 && dy < Math.max(line.height, prev.height) * 1.85 && compatibleX && compatibleSize &&
-        leftBand === paragraphBand && !barrier && (paragraph.lines.length < 14 || continuation) && !endsSentence) {
+        (leftBand === paragraphBand || hangingPhrase) && !barrier && (paragraph.lines.length < 14 || continuation) && !endsSentence) {
         if (!best || prev.y > best.paragraph.lines.at(-1).y) best = { paragraph, inlineList };
       }
     }
@@ -368,7 +483,8 @@ export function paragraphsFromLines(lines, pageWidth, protectedLines = new Map()
       } else if (wrappedHyphen.test(text) && /^[a-z]/i.test(next) && !/^(?:and|or)\s/i.test(next) &&
           (/^[a-z]/.test(next) || paragraph.role === 'section-heading')) {
         const stem = text.slice(0, -1).trimEnd();
-        const compound = /^[A-Z]/.test(next) || /\b(?:high|low|non|dose|time|pH|fibrosarcoma)$/i.test(stem);
+        const compound = keepWrappedHyphen(stem,next) ||
+          (/\b[A-Z][A-Za-z0-9-]{1,18}$/.test(stem) && /^mediated\b/i.test(next));
         text = stem + (compound ? text.at(-1) : '') + next;
       }
       else text += `${text ? ' ' : ''}${next}`;

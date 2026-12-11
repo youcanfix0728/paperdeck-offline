@@ -48,3 +48,4 @@ try {
 } finally {
   process.off('SIGINT', cancel);
 }
+

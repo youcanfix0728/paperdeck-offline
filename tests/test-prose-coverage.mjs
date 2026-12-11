@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { protectedText } from '../public/pdf-protection.js';
+import { isProseBackdrop, protectedText, recoverComparisonGlyphs } from '../public/pdf-protection.js';
+import { OPS, Util } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { extractLines, isFormula, paragraphsFromLines } from '../public/pdf-layout.js';
 
 function line(id, text, x, y, width) {
@@ -10,6 +11,43 @@ function line(id, text, x, y, width) {
 }
 
 const textRegion = { role: 'text', score: .98 };
+
+test('native prose crossing a background edge is distinct from text enclosed in a plot', () => {
+  const box = {left: 50, top: 80, right: 340, bottom: 300};
+  const rows = Array.from({length: 8}, (_, i) => line(i, 'The model was evaluated using independent observations.', 150, 115 + 17*i, 280));
+  const owners = new Map(rows.map((row, i) => [row.id, i < 4 ? textRegion : {role: 'abstract'}]));
+  assert.equal(isProseBackdrop(box, rows, owners, new Map()), true);
+  assert.equal(isProseBackdrop(box, rows.map(row => ({...row, width: 140})), owners, new Map()), false);
+  assert.equal(isProseBackdrop(box, rows, owners, new Map([[2, {role: 'chart'}]])), false);
+});
+
+test('statistical comparisons ending mid-paragraph keep their P values in prose', () => {
+  assert.equal(isFormula('lower compared with cohort B (RD, 0.12; P = .02).'), false);
+  assert.equal(isFormula('3.28, p = 0.03; ALT: 12 ± 1 vs. 14 ± 2, p = 0.04). Participants'), false);
+  assert.equal(isFormula('p = 0.04'), true);
+  assert.equal(isFormula('x = 5 ± 2'), true);
+});
+
+test('unmapped signs follow their own painted origin even across two columns in reverse text order', () => {
+  const font = { name: 'CustomMath', differences: { 33: 'lessequal', 46: 'greaterequal' } };
+  const items = [300, 30, 40].map(x => ({ str: '�', fontName: 'f', transform: [11, 0, 0, 11, x, 50] }));
+  const stream = { fnArray: [OPS.setFont], argsArray: [['f', 11]] };
+  for (const [x, code] of [[30, 33], [300, 46], [41, 33]]) {
+    stream.fnArray.push(OPS.setTextMatrix, OPS.showText);
+    stream.argsArray.push([[1, 0, 0, 1, x, 50]], [[{ unicode: '�', originalCharCode: code }]]);
+  }
+  assert.deepEqual(recoverComparisonGlyphs(items, new Map([['f', font]]), stream, OPS, Util.transform)
+    .map(i => i.str), ['≥', '≤', '�']);
+});
+
+test('an unfinished indented line can cross a grid boundary within one detected paragraph', () => {
+  const rows = [line('a', 'The volume was multiplied by', 198, 200, 300),
+    line('b', 'the measured factor.', 171, 216, 118)];
+  const blocks = owners => paragraphsFromLines(rows, 640, new Map(), [], owners);
+  assert.deepEqual(blocks(new Map(rows.map(row => [row.id, textRegion]))).map(p => p.text),
+    ['The volume was multiplied by the measured factor.']);
+  assert.equal(blocks(new Map([['a', textRegion], ['b', { ...textRegion }]])).length, 2);
+});
 
 test('a References table header cannot suppress the right-column body', () => {
   const header = line('heading', 'References', 416, 82, 83);

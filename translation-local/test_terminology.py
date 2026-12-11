@@ -6,13 +6,63 @@ from translate import normalize_paper_terms, process_request
 
 
 class TerminologyTest(unittest.TestCase):
+    def test_mapped_hangul_particles_respect_batchim_and_rieul(self):
+        for target, old, new in [('분배계수','은','는'),('혈압','를','을'),('여과율','으로','로'),('측정값','와','과')]:
+            with self.subTest(target=target):
+                p=Terminology([],{'rules':[{'action':'force_map','source':'the term','target':target}]})
+                self.assertEqual(p.adjust_particles('the term',target+old+' 확인했다.'),target+new+' 확인했다.')
+                self.assertEqual(p.adjust_particles('unrelated text',target+old),target+old)
+                self.assertEqual(p.adjust_particles('the term',target+'이라는 표현'),target+'이라는 표현')
+
+    def test_term_projection_preserves_every_other_character_and_keeps_ambiguous_mentions(self):
+        p=Terminology(['renal transit index'],{})
+        readings=lambda _:'통과지수'
+        src='The renal transit index was 0.56.'
+        old='통과 지수는 0.56이었다.'
+        self.assertEqual(p.project_readings(src,old,'renal transit index는 0.56이었다.',readings),'renal transit index는 0.56이었다.')
+        ambiguous='통과지수 대 통과지수.'
+        self.assertEqual(p.project_readings(src,ambiguous,'해당 renal transit index.',readings),ambiguous)
+        unrelated='조건 A의 통과지수는 감소했다.'
+        self.assertEqual(p.project_readings(src,unrelated,'다른 문맥의 값으로 renal transit index.',readings),unrelated)
+        self.assertEqual(p.project_readings(src,old,'a different term',readings),old)
+        # When a term-only proposal drifts, use it only for noun evidence, never as the new paragraph.
+        self.assertEqual(p.project_readings(src,old,'renal transit index가 1000 증가했다.',readings),'renal transit index는 0.56이었다.')
+
+    def test_terms_only_leaves_numeric_operands_intact_and_requires_each_term_marker(self):
+        p=Terminology(['arterial stiffness'],{})
+        text='The arterial stiffness was measured (r = 0.56, P < 0.01).'
+        masked,values,deferred=p.mask(text,terms_only=True)
+        self.assertIn('0.56, P < 0.01',masked)
+        self.assertEqual(values,['arterial stiffness'])
+        self.assertEqual(restore_markers(restore_literals(masked,values,deferred),deferred),text)
+        self.assertIsNone(restore_literals(masked.replace('PXQ0001',''),values,deferred))
+
+    def test_exact_term_fragment_never_copies_unrequested_prose(self):
+        p=Terminology(['arterial stiffness'],{})
+        self.assertEqual(p.exact_fragment(' Arterial stiffness.'),'Arterial stiffness.')
+        self.assertIsNone(p.exact_fragment('Arterial stiffness increased.'))
+        self.assertIsNone(p.exact_fragment('No arterial stiffness.'))
+        self.assertIsNone(Terminology([],{ 'rules':[{'action':'ignore','source':'arterial stiffness'}]}).exact_fragment('Arterial stiffness'))
+
     def test_single_reading_keeps_negation_and_does_not_guess_an_alignment(self):
         policy = Terminology([], {'dictionary': True})
-        targets = policy.targets('Therapeutic drug monitoring was not performed.')
-        self.assertEqual(policy.restore_single_reading(targets, '치료 약물 모니터링은 수행되지 않았다.'),
+        source = 'Therapeutic drug monitoring was not performed.'
+        self.assertEqual(policy.restore_known_readings(source, '치료 약물 모니터링은 수행되지 않았다.'),
                          'Therapeutic drug monitoring은 수행되지 않았다.')
         for ambiguous in ['치료 약물 모니터링과 치료 약물 모니터링', '치료 약물 모니터링실에 도착했다.']:
-            self.assertEqual(policy.restore_single_reading(targets, ambiguous), ambiguous)
+            self.assertEqual(policy.restore_known_readings(source, ambiguous), ambiguous)
+
+    def test_registered_output_forms_respect_overlapping_nouns_negation_and_units(self):
+        p = Terminology([], {'dictionary':True})
+        t = '0.5–1.0에서의 분할 계수와 혈장 단백질 결합을 함께 측정하지 않았다.'
+        self.assertEqual(p.restore_known_readings('The partition coefficients and plasma protein binding were not measured.',t),
+                         '0.5–1.0에서의 partition coefficients와 plasma protein binding을 함께 측정하지 않았다.')
+        self.assertEqual(p.restore_known_readings('The partition coefficient and the other coefficient varied.',t),t)
+        self.assertEqual(p.restore_known_readings('The partition coefficients varied.','분할 계수와 파티션 계수가 달랐다.'),'분할 계수와 파티션 계수가 달랐다.')
+        self.assertEqual(p.restore_known_readings('Plasma protein binding was measured.','혈장 단백질 결합률을 조사했다.'),'혈장 단백질 결합률을 조사했다.')
+        custom=Terminology([],{'rules':[{'action':'force_map','source':'partition coefficient','target':'분배계수'}]})
+        self.assertEqual(custom.restore_known_readings('The partition coefficient was 2.5.','파티션 계수는 2.5였다.'),'분배계수는 2.5였다.')
+        self.assertEqual(custom.restore_known_readings('A coefficient was estimated.','분할계수는 2.5였다.'),'분할계수는 2.5였다.')
 
     def test_expanded_glossary_matches_aliases_and_excludes_ambiguous_words(self):
         policy = Terminology([], {'dictionary': True})

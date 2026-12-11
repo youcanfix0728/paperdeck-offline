@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { translateBlocks } from './translation-service.mjs';
-import { createLocalTranslationWorker } from './local-translation-worker.mjs';
+import { createLocalTranslationWorker, localTranslationTimeoutMs } from './local-translation-worker.mjs';
 import { detectLocalSourceLanguage } from './public/translation-language.js';
 import { normalizeGlossaryRules } from './public/paper-terms.js';
 import { ChatGPTError, createChatGPTConnection } from './chatgpt-connection.mjs';
@@ -374,7 +374,8 @@ app.post('/api/translate/local', async (req, res) => {
     return res.status(422).json({ error: '현재 언어쌍에서는 영한용 용어집을 사용할 수 없습니다.' });
   }
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
+  const withTerms = Boolean(keepTerms?.length || terminology?.dictionary || terminology?.rules.length);
+  const timeout = setTimeout(() => controller.abort(), localTranslationTimeoutMs(blocks, withTerms));
   res.on('close', () => { if (!res.writableEnded) controller.abort(); });
   try {
     const input = blocks.map(({ id, text }) => ({ id, text }));

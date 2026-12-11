@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { continuationBlocks, pageContinuation } from '../public/page-continuation.js';
+import { columnContinuationBlocks, continuationBlocks, pageContinuation } from '../public/page-continuation.js';
 
 const block = (id, text, y, role) => ({ id, text, x: 70, role,
   lines: [{ width: 430, top: y, bottom: y + 16 }] });
@@ -39,4 +39,22 @@ test('a fully carried paragraph becomes a reference only after the paired text i
   const pair = pageContinuation(page(left),page(right));
   assert.equal(continuationBlocks([right], null, pair, true)[0].continuationCue, true);
   assert.match(continuationBlocks([right], null, pair, false)[0].text,/observed changes remained/);
+});
+
+test('a dependent sentence crossing columns goes to the next column with the original boxes', () => {
+  const column = (id, text, x, top, bottom) => ({
+    id, text, x, top, width: 300, fontSize: 12, lines: [{ bottom }],
+  });
+  const left = column('left', 'The groups were similar. The effect was caused by the', 55, 640, 900);
+  const right = column('right', 'difference in follow-up. Both arms were monitored.', 410, 270, 410);
+  const [head, joined] = columnContinuationBlocks([left, right], 760, 1000);
+  assert.equal(head.text, 'The groups were similar.');
+  assert.equal(head.sourceText, left.text);
+  assert.equal(head.columnTailAt, joined.id);
+  assert.equal(joined.text, 'The effect was caused by the difference in follow-up. Both arms were monitored.');
+  assert.equal(joined.lines, right.lines);
+  const formula = { ...left, text: 'The groups were similar. It involved PXM0001 and the' };
+  assert.deepEqual(columnContinuationBlocks([formula, right], 760, 1000), [formula, right]);
+  const paragraphStart = { ...right, text: 'The difference was small.' };
+  assert.deepEqual(columnContinuationBlocks([left, paragraphStart], 760, 1000), [left, paragraphStart]);
 });

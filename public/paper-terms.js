@@ -42,6 +42,28 @@ const stop = new Set(('a an and are as at be been both but by can could did do d
   'evaluated evaluate limiting provides provide represents represent describes describe').split(' '));
 const common = new Set(('model method results data analysis system group study time value effect rate number paper ' +
   'treatment different various total present following other approach cases model models').split(' '));
+// C-value ranks overlapping phrases by frequency, which cannot by itself
+// distinguish a noun phrase from a repeated scientific statement.
+const functionWord = /^(?:remains?|remained|becomes?|became|seems?|seemed|appears?|appeared|suggests?|suggested|demonstrates?|demonstrated|indicates?|indicated|found|finds|reported|observed|involves?|involved|yielded|yields|reveals?|revealed|compared|received|underwent|led|therefore|thus|moreover|furthermore|overall|such|during|between|among|over|after|before|than|very|these|those|we|they|this|there|which|different|various)$/u;
+const nonNominalEnd = /(?:ly|ous|able|ible|ical|ive|less|ened|ized|ised|ated)$/u;
+const nounSuffix = /(?:tion|sion|ment|ness|ity|ance|ence|sis|osis|ase|ome|omics|tomy|graphy|metry|ology|pathy|emia|statin|mab|nib|ide|ium|ism|age|ure|ing)s?$/u;
+const nounHeads = new Set(('index indices matrix matrices basis score volume mass weight length dose dosage level levels ' +
+  'axis axes cell cells tissue tissues blood pressure pressures flow rate rates half-life clearance uptake onset ' +
+  'velocity protein proteins receptor receptors channel channels coefficient coefficients ratio ratios acid acids ' +
+  'phase state states disease trial pain loss risk assay bias model models cache caches memory network algorithm').split(' '));
+const closedStart = /^(?:a|an|the|its|their|each|using|with|without|of|for|in|on|by)$/iu;
+const closedEnd = /^(?:is|are|was|were|has|have|had|can|might|may|and|or|of|in|for|from|with|between|showed|increased|decreased)$/iu;
+function nominalWindow(words, start, end) {
+  const phrase = words.slice(start, end+1);
+  if (phrase.some(w => functionWord.test(w.toLowerCase()) ||
+      (w.length > 4 && /ly$/iu.test(w) && !/^(?:assembly|family|supply)$/iu.test(w)))) return false;
+  const raw = words[end], head = raw.toLowerCase();
+  if (nounHeads.has(head) || nounSuffix.test(head) || /^[A-Z][A-Z0-9-]{1,}$/u.test(raw)) return true;
+  if (nonNominalEnd.test(head) || /(?:ed|est)$/u.test(head) ||
+      /^(?:spent|taken|given|found|seen|shown|made|known|held|done|lost|higher|lower)$/u.test(head)) return false;
+  // Unfamiliar nouns can still qualify in noun position, without a dictionary.
+  return (start===0 || closedStart.test(words[start-1])) && (end===words.length-1 || closedEnd.test(words[end+1]));
+}
 const curated = [
   'tissue-to-plasma partition coefficient', 'physiologically based pharmacokinetic model',
   'physiologically based pharmacokinetic modeling', 'pegylated liposomal doxorubicin',
@@ -80,7 +102,7 @@ export function cleanPaperTerms(terms) {
   return [...unique.values()];
 }
 
-export function rankPaperTerms(title, excerpts) {
+export function rankPaperTerms(title, excerpts, { legacy = false } = {}) {
   const candidates = new Map();
   const record = (term, emphasis, abbreviation = false) => {
     const key = normalize(term);
@@ -105,7 +127,7 @@ export function rankPaperTerms(title, excerpts) {
         for (let end = i + 1; end < Math.min(i + 5, words.length); end++) {
           const tail = normalize(words[end]);
           if (stop.has(tail) || !/[a-z]{2}/u.test(tail)) break;
-          if (!common.has(tail)) record(words.slice(i, end + 1).join(' '), emphasis);
+          if (!common.has(tail) && (legacy || nominalWindow(words, i, end))) record(words.slice(i, end + 1).join(' '), emphasis);
         }
       }
     }
@@ -134,6 +156,12 @@ export function rankPaperTerms(title, excerpts) {
   const selected = cleanPaperTerms([...keywords, ...known]);
   for (const item of ranked.sort((a, b) => score(b) - score(a))) {
     if (selected.length >= 12 || score(item) < 3) break;
+    // Keep the distinctive measured quantity when a longer n-gram merely
+    // adds a generic head ("... levels/parameters"). Leave that word to MT.
+    if (!legacy && selected.some(term => {
+      const prefix=normalize(term)+' ';
+      return item.key.startsWith(prefix) && /^(?:levels?|values?|parameters?|estimates?|measurements?|results?)$/u.test(item.key.slice(prefix.length));
+    })) continue;
     if (!selected.some(term => (` ${normalize(term)} `).includes(` ${item.key} `))) selected.push(item.term);
   }
   return cleanPaperTerms(selected);

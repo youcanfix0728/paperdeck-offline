@@ -2,6 +2,24 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { extractLines } from '../public/pdf-layout.js';
 
+test('stacked measurement units attach only to their adjacent prose value', () => {
+  const run = (str, x, y, width, size = 12) => ({ str, width, transform: [size, 0, 0, size, x, y] });
+  const items = [
+    run('the rate was', 10, 40, 60), run('27', 73, 40, 14), run('mL', 91, 35, 9, 8),
+    run('min', 90, 44, 11, 8), run('at baseline', 105, 40, 54),
+    run('18', 64, 100, 14), run('L', 80, 96, 6, 8), run('h', 80, 104, 6, 8),
+    run('another measurement', 10, 140, 100), run('22', 115, 140, 14), run('mg', 133, 135, 9, 8),
+  ];
+  for (const capture of [true, false]) {
+    const lines = extractLines(items, 2, { width: 400, height: 200, scale: 1 },
+      (_, matrix) => matrix, {}, [], new Map(), capture);
+    assert.ok(lines.some(line => line.text === 'the rate was 27 mL/min at baseline'));
+    assert.ok(lines.some(line => line.text === '18'));
+    assert.ok(lines.some(line => line.text === 'mg'));
+    assert.ok(lines.every(line => !line.text.includes('L/h')));
+  }
+});
+
 test('inline formula glyphs share the prose baseline and stay out of display math', () => {
   const item = (str, x, y, width, size = 12) => ({
     str, width, transform: [size, 0, 0, size, x, y],

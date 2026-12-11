@@ -12,6 +12,14 @@ const namedSubscripts = new Map([
 const variable = /(?:^|[\s(;,])([A-Za-zσ][A-Za-z0-9]{0,4})$/u;
 const letterSubscript = /^[A-Za-z][A-Za-z0-9,]{0,7}$|^[A-Za-z][A-Za-z0-9]{0,11}(?:\s*_\s*[A-Za-z0-9]{1,7}){1,3}$/u;
 
+// Preserve lexical hyphens in a wrapped compound without retaining a
+// typesetter's discretionary split within an ordinary word.
+export function keepWrappedHyphen(stem, next) {
+  return /^[A-Z]/u.test(next) || /\b(?:high|low|non|dose|time|pH|self|well|fibrosarcoma)$/iu.test(stem) ||
+    /[a-z]{2,}[-‐‑](?:to|by|of|in|on|and|at)$/iu.test(stem) ||
+    /[a-z]{4,}$/iu.test(stem) && /^(?:related|dependent|specific|mediated|based|adjusted)\b/iu.test(next);
+}
+
 function recoverInlineRatio(row, available) {
   if (!/\p{L}{3}.*\s[A-Z]$/u.test(row.text)) return null;
   const base = row.pieces.at(-1);
@@ -119,6 +127,20 @@ export function joinPdfTokens(tokens) {
   return text;
 }
 
+// Some embedded fonts put a single Latin ligature in its own text run.
+// PDF.js may already return the expanded letters ("fi") as a separate item.
+// Decide each boundary on the original glyph positions, before inserting a space.
+export function touchesLatinLigature(left, right) {
+  if (!left || !right || left.formula || right.formula || left.script || right.script ||
+      left.trailingSpace || right.leadingSpace) return false;
+  const fragment = /^(?:f[fil]|ff[il]|st)$/u;
+  if (!(fragment.test(right.text) && /[a-z]{2}$/u.test(left.text) ||
+        fragment.test(left.text) && /^[a-z]{2}/u.test(right.text))) return false;
+  const em = Math.min(left.height, right.height), gap = right.x - left.x - left.width;
+  return Math.abs(left.y - right.y) <= em * .08 && Math.abs(left.height - right.height) <= em * .14 &&
+    gap >= -em * .1 && gap <= em * .095;
+}
+
 export function inlinePieceTokens(pieces, baseline, height) {
   const tokens = [];
   for (let index = 0; index < pieces.length; index++) {
@@ -143,7 +165,8 @@ export function inlinePieceTokens(pieces, baseline, height) {
         continue;
       }
     }
-    tokens.push({ x: piece.x, text: /^[A-Za-zσ]$/u.test(piece.text.normalize('NFKC')) ? piece.text.normalize('NFKC') : piece.text });
+    tokens.push({ x: piece.x, inline: touchesLatinLigature(previous, piece),
+      text: /^[A-Za-zσ]$/u.test(piece.text.normalize('NFKC')) ? piece.text.normalize('NFKC') : piece.text });
   }
   return tokens;
 }

@@ -22,3 +22,4 @@ class MeshCatalogTests(unittest.TestCase):
     def test_phrase_matching_cannot_cross_an_unrelated_sentence_or_block(self):
         self.assertFalse(page_forms([{'text': 'insulin. Resistance'}]))
         self.assertFalse(page_forms([{'text': 'insulin'}, {'text': 'resistance'}]))
+

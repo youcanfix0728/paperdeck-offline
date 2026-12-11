@@ -11,9 +11,10 @@ import sys
 
 import ctranslate2
 import sentencepiece
+import measurement_anchors
 from scientific_literals import (
     CHEMICAL_LABEL, GLYCAN_LITERAL, MASS_AREA_PRODUCT, PK_SYMBOL, RAISED_LABEL, SCIENTIFIC_RELATION,
-    MULTIPART_RATIO, STRAIN_MARKER, WEB_URL, compile_terms, protect_literals, restore_literals, restore_markers,
+    MULTIPART_RATIO, STRAIN_MARKER, THRESHOLD, THRESHOLD_UNIT, WEB_URL, compile_terms, protect_literals, restore_literals, restore_markers,
 )
 
 from terminology import MAX_RETRY_TERMS, Terminology
@@ -147,6 +148,20 @@ MONTH_NUMBERS = {name: month for month, name in enumerate(
     'January February March April May June July August September October November December'.split(), 1
 )}
 MONTH_YEAR = re.compile(rf'\b({"|".join(MONTH_NUMBERS)})\s+(?:of\s+)?((?:18|19|20)\d{{2}})\b')
+DATE_MONTH = '|'.join(MONTH_NUMBERS)
+DATE_YEAR = r'(?:18|19|20)\d{2}'
+DAY_MONTH_YEAR = rf'[0-3]?\d\s+(?:{DATE_MONTH})\s+{DATE_YEAR}'
+FULL_DATE = re.compile(rf'\b([0-3]?\d)\s+({DATE_MONTH})\s+({DATE_YEAR})\b', re.I)
+KOREAN_FULL_DATE = re.compile(r'(?<!\d)((?:18|19|20)\d{2})\s*년\s*([01]?\d)\s*월\s*([0-3]?\d)\s*일')
+RECRUITMENT_CLAUSE = re.compile(
+    rf'^(?P<cohort>[^.;]+?)\s+who\s+(?P<qualifier>(?:are|were|had|have|underwent|received)\s+[^.;]+?)'
+    rf'\s+(?P<verb>were (?:enrolled|recruited|included))\s+between\s+'
+    rf'(?P<start>{DAY_MONTH_YEAR})\s+and\s+(?P<end>{DAY_MONTH_YEAR})'
+    r'(?P<site>\s+(?:at|in|from)\s+[^.;]+)?\.?$', re.I)
+ROMAN_GRADE = str.maketrans({'Ⅰ': 'I', 'Ⅱ': 'II', 'Ⅲ': 'III', 'Ⅳ': 'IV', 'Ⅴ': 'V'})
+ASA_RANGE = re.compile(r'\bASA\s*(?:grades?|class(?:es)?|등급|급료|클래스)?\s*'
+                       r'(IV|I{1,3}|V|[Ⅰ-Ⅴ])\s*(?:[-~–—]|to|에서|부터|에)\s*(IV|I{1,3}|V|[Ⅰ-Ⅴ])'
+                       r'(?![A-Za-zⅠ-Ⅴ])(?:\s+(?:grades?|class(?:es)?)\b|\s*(?:등급|급료))?', re.I)
 COUNT_MODIFIERS = (
     r'(?:(?:drug delivery|different|novel|adult|pediatric|allometric|statistical|'
     r'architectural|existing|programming|logical|generative|two[- ]compartment|bolus\s+maintenance\s+dosing(?:\s+\([A-Z]{1,6}\))?|(?-i:[A-Z]{2,}\d+)|PopPK|PBPK)\s+){0,5}'
@@ -205,6 +220,17 @@ CONTEXT_MARKERS = (
     (OLDER_WITH_FRAILTY, 'FOT903', '노쇠한 고령자'),
     (INTENSITY, 'MVP904', '중·고강도 신체 활동'),
 )
+INHIBITOR_CONDITIONS = re.compile(
+    r'\bwith and without (?P<name>[A-Za-z][A-Za-z0-9/−-]{1,39}) inhibitors?\b')
+INHIBITOR_MARKER = re.compile(r'(?<![A-Za-z0-9])VCT905(?![A-Za-z0-9])', re.I)
+MODEL_METABOLITES = re.compile(r'\b(model) of ([A-Z][A-Z0-9-]{1,20}) with its metabolites\b')
+IMPLICIT_COMPARISON = re.compile(
+    r'\b(?P<first>[A-Z][A-Z0-9-]{1,15}) (?:appeared to have|had|showed) [^,.;]{1,120}?\bthan '
+    r'(?P<second>[A-Z][A-Z0-9-]{1,15})\b[^,.;]{0,100},\s+with\s+[^,.;]{1,100}?\bof\s+'
+    r'(?P<a>\d+(?:\.\d+)?) (?P<versus>versus|vs\.?) (?P<b>\d+(?:\.\d+)?) for (?P=second)\b')
+LIMITED_CONTRIBUTION = re.compile(
+    r'\b(?P<copula>was|were) driven mainly by (?P<main>[^,;]{4,160}), with (?:a )?minimal contribution from '
+    r'(?P<minor>[^,;]{4,160})(?=[.!?]$)', re.I)
 LIST_PREFIX = re.compile(r'^((?:\d{1,2}(?:\.\d{1,2})+[.)]?|\d{1,2}[.)])\s+)(?=[A-Za-z])')
 LIST_MARKER = re.compile(r'\d{1,2}(?:\.\d{1,2})*[.)]')
 PROSE_ASIDE = re.compile(r'\(([^()]{16,260})\)')
@@ -275,6 +301,50 @@ def measurement_list(text):
         dose = re.split(r'\s+every\s+', row, maxsplit=1)[0]
         result.append(f'{dose} ({match[1]}{units[match[2].rstrip("s")]} 간격)')
     return introduction.rstrip(), '; '.join(result) + ('.' if body.endswith('.') else '')
+
+
+TIMING_DURATION = rf'{QUANTITY_NUMBER}\s*(?:seconds?|minutes?|hours?|days?|weeks?|sec|min|s|h|d)'
+TIMING_LEAD = re.compile(
+    rf'^(?P<head>.+?\b(?:observed|recorded|collected|measured|assessed|monitored))\s+'
+    rf'(?=(?:{TIMING_DURATION}\s+)?(?:before|after|during)\b)', re.I)
+TIMING_ROW = re.compile(r'\s*(?P<body>.+?)\s*\((?P<label>T\d+)\)(?:\s*[,;]\s*|\s+(?=and\b)|\.?\s*$)')
+TIMING_EVENT = re.compile(
+    rf'(?:(?P<duration>{TIMING_DURATION})\s+)?(?P<relation>before|after|during)\s+'
+    r'(?P<event>[^,;()]+)', re.I)
+TIMING_JOIN = re.compile(r',?\s+and\s+(?=(?:before|after|during)\b)', re.I)
+TIMING_HEADING = re.compile(r'^([A-Za-z][A-Za-z -]{2,48}):\s+')
+TIMING_RELATIONS = {'before': '전', 'after': '후', 'during': '중'}
+TIMING_TERMS = {'vital signs': '활력 징후', 'medication': '투약', 'extubation': '발관'}
+
+
+def fixed_timing_phrase(text):
+    if re.fullmatch(r'[A-Z][A-Z0-9-]{1,11}', text):
+        return text
+    return TIMING_TERMS.get(text.lower())
+
+
+def timing_list(text):
+    lead = TIMING_LEAD.match(text)
+    if not lead:
+        return None
+    position = lead.end()
+    rows = {}
+    while position < len(text):
+        row = TIMING_ROW.match(text, position)
+        if not row or row['label'] in rows:
+            return None
+        body = re.sub(r'^and\s+', '', row['body'], flags=re.I)
+        events = [TIMING_EVENT.fullmatch(piece) for piece in TIMING_JOIN.split(body)]
+        if any(not m or (m['duration'] and m['relation'].lower() == 'during') for m in events):
+            return None
+        rows[row['label']] = [((m['duration'] or '').strip(), m['relation'].lower(), m['event'].strip())
+                              for m in events]
+        position = row.end()
+    if len(rows) < 3:
+        return None
+    heading = TIMING_HEADING.match(lead['head'])
+    head = lead['head'][heading.end():] if heading else lead['head']
+    return heading[1] if heading else '', head + ' at the following time points.', rows
 
 
 ROMAN_ENUMERATION = re.compile(r'(?:^|(?<=[;:]))\s*(?:or\s+|and\s+)?(\([ivx]{1,5}\))\s+', re.I)
@@ -356,12 +426,55 @@ def normalize_unit(unit):
     return re.sub(r'l(?=/|$)', 'L', unit)
 
 
+KOREAN_THRESHOLD_UNIT = r'개월|시간|세|년|주|일|분|초'
+POSTFIX_BOUND = re.compile(rf'(?P<value>{QUANTITY_NUMBER})\s*(?P<unit>{THRESHOLD_UNIT}|{KOREAN_THRESHOLD_UNIT})?\s*(?P<op>이상|이하|초과|미만)')
+BOUND_OP = {'>=': '≥', '<=': '≤', '이상': '≥', '이하': '≤', '초과': '>', '미만': '<'}
+BOUND_TIME = {'세': 'year', '년': 'year', '개월': 'month', '주': 'week', '일': 'day'}
+BOUND_LABEL = re.compile(r'(?:\(([A-Z][A-Z0-9]{1,9})\)|\b(SBP|DBP)|((?:수축기|이완기)\s*혈압))\s*(?:은|는|이|가)?\s*$')
+
+
+def threshold_label(prefix):
+    label = BOUND_LABEL.search(prefix)
+    if not label:
+        return ''
+    return label[1] or label[2] or ('SBP' if label[3].startswith('수축기') else 'DBP')
+
+
+def threshold_bindings(text, korean=False, labels=()):
+    bounds = Counter()
+    matches = list(THRESHOLD.finditer(text))
+    if korean:
+        matches.extend(m for m in POSTFIX_BOUND.finditer(text)
+                       if not any(t.start() <= m.start('value') < t.end() for t in matches))
+    for match in matches:
+        unit = match['unit'] or ''
+        if korean and not unit and match.re is THRESHOLD:
+            suffix = re.match(rf'\s*({KOREAN_THRESHOLD_UNIT})', text[match.end():])
+            unit = suffix[1] if suffix else ''
+        unit = re.sub(r'^(year|month|week|day)s$', r'\1', normalize_unit(BOUND_TIME.get(unit, unit)))
+        label = threshold_label(text[:match.start()])
+        bounds[label if label in labels else '', BOUND_OP.get(match['op'], match['op']), match['value'].replace('−', '-'), unit] += 1
+    return bounds
+
+
 RATE_MEASUREMENT = re.compile(rf'(?<![\w.])({QUANTITY_NUMBER})\s*(min|h|s)\s*(?:\^\s*[−-]\s*1|⁻¹)(?![A-Za-z0-9])')
+RATE_VALUE = r'\d+(?:\.\d+)?'
+RATE_LABEL = r'[A-Z][A-Z\d-]*\s+\d+'
+LABELED_RATE = re.compile(rf'(?<![\d.])({RATE_VALUE})\s*%\s+for\s+({RATE_LABEL})\b')
+LIST_JOIN = r'\s*(?:[,·]|및|와|과)\s*'
+PARALLEL_RATES_KO = re.compile(
+    rf'(?<![A-Za-z\d])(?P<labels>{RATE_LABEL}(?:{LIST_JOIN}{RATE_LABEL})+)'
+    r'\s*(?:의\s*(?:비율|[가-힣]{1,8}[률율]|정확도))?\s*(?:은|는|이|가|에서(?:는)?)?\s*각각\s*'
+    rf'(?P<rates>{RATE_VALUE}\s*%(?:{LIST_JOIN}{RATE_VALUE}\s*%)+)')
+ATTRIBUTIVE_TIME = re.compile(r'(?<=\d)[-‐‑](?=(?:second|minute|hour)s?\b)', re.I)
 
 
 def quantities(text):
     # A numbered formulation followed by a comma is not a dose in a shared unit list.
-    text = REFERENCE_LABEL.sub(' ', IDENTIFIER.sub(' ', written_durations(text)))
+    # In "84% for model 1 and 87%" the label ends the first observation.
+    # Keep an explicit separator so the list expander cannot infer a unit for its ID.
+    text = LABELED_RATE.sub(r'\1% ; ', text)
+    text = ATTRIBUTIVE_TIME.sub(' ', REFERENCE_LABEL.sub(' ', IDENTIFIER.sub(' ', written_durations(text))))
     text = KOREAN_TIME.sub(lambda match: ' h' if (match[1] or match[2]) == '시간' else ' min', text)
     scientific = Counter()
     for match in SCIENTIFIC.finditer(text):
@@ -455,6 +568,8 @@ def number_tokens(text):
                                    if match[2] != '단일' else ' 1 ', text)
     text = WRITTEN_KOREAN_COUNT.sub(lambda match: str('한두세네'.index(match[1]) + 1), text)
     text = RESEARCH_KOREAN_COUNT.sub(lambda match: str('한두세네'.index(match[1]) + 1) + ' ', text)
+    text = re.sub(r'(?<![가-힣])([두세네])\s+(?=평가(?:\s|에서|의|를|가))',
+                  lambda m: f' {"두세네".index(m[1]) + 2} ', text)
     text = re.sub(r'단일(?=\s*(?:구획|(?:방출|릴리스)\s*(?:매개\s*변수|모수)))|첫\s*번째', ' 1 ', text)
     text = re.sub(r'두\s*번째', ' 2 ', text)
     text = re.sub(r'세\s*번째', ' 3 ', text)
@@ -514,11 +629,82 @@ def retry_literals(text):
     return protect_literals(written_durations(expand_order_magnitudes(text)))[1]
 
 
+DOSE_SUBJECT = re.compile(r'(\d+(?:\.\d+)?)\s*mg/kg\s+in (?:the )?(mouse|mice|rats?|dogs?)\b', re.I)
+DOSE_SUBJECT_KO = re.compile(r'(?<![가-힣A-Za-z])(생쥐|마우스|랫드|래트|쥐|개|mouse|mice|rats?|dogs?)'
+                             r'\s*(?:에서|에게|에(?=\s)|의\s*경우)', re.I)
+SPECIES = dict.fromkeys(('mouse', 'mice', '생쥐', '마우스'), 'mouse') | dict.fromkeys(
+    ('rat', 'rats', '랫드', '래트', '쥐'), 'rat') | dict.fromkeys(('dog', 'dogs', '개'), 'dog')
+
+
+def preserves_dose_subjects(source, target):
+    source_rows = DOSE_SUBJECT.findall(source)
+    expected = Counter((SPECIES[name.lower()], dose) for dose, name in source_rows)
+    if len({name for name, dose in expected}) < 2:
+        return True
+    anchors = list(DOSE_SUBJECT_KO.finditer(target))
+    if not anchors:
+        # Alternative word orders are not evidence that a dose was swapped.
+        return True
+    actual = Counter()
+    for i, anchor in enumerate(anchors):
+        end = anchors[i + 1].start() if i + 1 < len(anchors) else len(target)
+        for dose in re.findall(r'(\d+(?:\.\d+)?)\s*mg\s*/\s*kg', target[anchor.end():end], re.I):
+            actual[SPECIES[anchor[1].lower()], dose] += 1
+    return not (expected - actual)
+
+
 def preserves_scientific_context(source, target):
+    if re.search(r'\bun[- ]?conjugated\b', source, re.I) and not re.search(
+        r'(?:비|미)\s*(?:접합|결합|포합)|(?:접합|결합|포합)\s*(?:되지|하지)\s*않|un[- ]?conjugated', target, re.I
+    ):
+        return False
+    if not preserves_dose_subjects(source, target):
+        return False
+    rates = LABELED_RATE.findall(source)
+    if len(rates) >= 2:
+        remaining = Counter(rates)
+        for match in PARALLEL_RATES_KO.finditer(target):
+            labels = re.findall(RATE_LABEL, match['labels'])
+            values = re.findall(RATE_VALUE, match['rates'])
+            if len(labels) == len(values):
+                remaining.subtract(zip(values, labels))
+        for (value, label), count in remaining.items():
+            if count <= 0:
+                continue
+            name, percent = re.escape(label), re.escape(value) + r'\s*%'
+            if not re.search(rf'(?<![A-Za-z0-9]){name}\s*(?:의\s*경우|에서는|에서|은|는|에\s*대한|[를을]\s*위해)?\s*[:,]?\s*{percent}'
+                             rf'|(?<![\d.]){percent}\s*\(\s*{name}\s*\)', target):
+                return False
+    if re.search(r'\bin[- ]vivo\b', source, re.I) and not re.search(r'\bin[- ]vitro\b', source, re.I):
+        if re.search(r'생체\s*외|시험관\s*내|\bin[- ]vitro\b', target, re.I):
+            return False
+    source_fig = re.search(r'\b(?:as shown|as illustrated) in fig(?:ure)?\.?\s+(\d+)\b', source, re.I)
+    if source_fig and not re.search(rf'(?:그림|도표|도|fig(?:ure)?\.?)\s*{source_fig[1]}(?!\d|\.\d)', target, re.I):
+        return False
+    # Tissue and circulating plasma are distinct sampling compartments. Only
+    # veto a conflicting rendering when the source does not also discuss tissue.
+    if (re.search(r'\bsystemic plasma (?:concentrations?|levels?)\b', source, re.I)
+            and not re.search(r'\btissues?\b', source, re.I)
+            and re.search(r'(?:조직|체계적(?:인)?)\s*(?:혈장|플라[스즈]마)\s*(?:농도|수준)', target)
+            and not re.search(r'전신|systemic', target, re.I)):
+        return False
+    comparison = IMPLICIT_COMPARISON.search(source)
+    if comparison:
+        for group, value in (('first', 'a'), ('second', 'b')):
+            name, amount = re.escape(comparison[group]), re.escape(comparison[value])
+            after = (rf'(?<![A-Za-z0-9]){name}(?![A-Za-z0-9])'
+                     rf'(?:\s*\(\s*그림\s*\d+[A-Z]?\s*\))?'
+                     rf'\s*(?:의\s*경우|에서는|에\s*대한|에\s*대해|[을를]?\s*위(?:한|해)|은|는|이|가|의)?'
+                     rf'\s*{amount}(?![\d.])')
+            before = rf'(?<![\d.]){amount}\s*\(\s*{name}\s*\)'
+            if not re.search(f'(?:{after}|{before})', target):
+                return False
     return ((not INTENSITY.search(source) or KO_INTENSITY.search(target))
             and (not OLDER_WITH_FRAILTY.search(source) or
                  re.search(r'노인|고령|older adults', target, re.I) and
-                 re.search(r'노쇠|허약|취약|연약|frailty', target, re.I)))
+                 re.search(r'노쇠|허약|취약|연약|frailty', target, re.I))
+            and (not INHIBITOR_CONDITIONS.search(source) or
+                 re.search(r'있는\s*조건과\s*없는\s*조건|있을\s*때와\s*없을\s*때|유무', target)))
 
 
 def preserves_group_sizes(source, target):
@@ -527,8 +713,7 @@ def preserves_group_sizes(source, target):
 
 
 def preserves_source_literals(source, candidate):
-    # The review marker may accompany awkward prose, but it cannot excuse
-    # missing measurements or a rewritten expression in the reading layer.
+    # Prefer a review candidate that preserves source quantities and notation.
     normalize = lambda text: re.sub(r'\s+', '', text)
     return (quantities(source) == quantities(candidate)
             and multipart_ratios(source) == multipart_ratios(candidate)
@@ -553,8 +738,32 @@ def rejection_reason(source, translation, keep_context=False, keep_terms=None):
     alphabet = '[가-힣]' if KOREAN else '[A-Za-zÀ-ÖØ-öø-ÿ]'
     if not re.search(alphabet, translation) or '⁇' in translation or '\ufffd' in translation:
         return 'invalid_translation'
+    if KOREAN and measurement_anchors.physical_mismatch(source, translation):
+        return 'quantity_or_unit_changed'
+    if KOREAN and measurement_anchors.broken_notation(source,translation,keep_terms):
+        return 'scientific_binding_changed'
     if (not KOREAN and source.strip().casefold() == translation.strip().casefold()) or contains_copied_prose(source, translation, keep_terms):
         return 'copied_source_prose'
+    recruitment = RECRUITMENT_CLAUSE.fullmatch(source) if KOREAN else None
+    dates = FULL_DATE.findall(source) if recruitment else []
+    if dates:
+        expected = Counter((int(year), MONTH_NUMBERS[month.title()], int(day)) for day, month, year in dates)
+        actual = Counter(tuple(map(int, date)) for date in KOREAN_FULL_DATE.findall(translation))
+        actual.update((int(year), MONTH_NUMBERS[month.title()], int(day))
+                      for day, month, year in FULL_DATE.findall(translation))
+        if expected - actual:
+            return 'number_changed'
+    grade = ASA_RANGE.search(source) if KOREAN else None
+    if grade:
+        shown = ASA_RANGE.search(translation)
+        normalize_grade = lambda match: tuple(roman.translate(ROMAN_GRADE).upper() for roman in match.groups())
+        if not shown or normalize_grade(shown) != normalize_grade(grade):
+            return 'notation_changed'
+    if recruitment and not re.search(r'등록|모집|포함', translation):
+        return 'scientific_context_missing'
+    if recruitment and re.search(r'\bhead and neck surgery\b', recruitment['site'] or '', re.I):
+        if not re.search(r'두경부\s*외과|머리\s*(?:와|및|그리고)\s*목\s*수술', translation):
+            return 'scientific_context_missing'
     if multipart_ratios(source) != multipart_ratios(translation):
         return 'notation_changed'
     if not preserves_group_sizes(source, translation):
@@ -568,7 +777,7 @@ def rejection_reason(source, translation, keep_context=False, keep_terms=None):
         map(normalize_relation, re.findall(SCIENTIFIC_RELATION, translation))
     ):
         return 'notation_changed'
-    if Counter(re.findall(r'[≪≫≤≥≈≠]', source)) != Counter(re.findall(r'[≪≫≤≥≈≠]', translation)):
+    if Counter(re.findall(r'[≪≫≤≥≈≠]', THRESHOLD.sub('', source))) != Counter(re.findall(r'[≪≫≤≥≈≠]', THRESHOLD.sub('', translation))):
         return 'notation_changed'
     for literal in (RAISED_LABEL, STRAIN_MARKER, CHEMICAL_LABEL):
         if Counter(re.findall(literal, source)) != Counter(re.findall(literal, translation)):
@@ -597,7 +806,8 @@ def rejection_reason(source, translation, keep_context=False, keep_terms=None):
         return 'notation_changed'
     if Counter(INVERSE_TIME.findall(source)) != Counter(INVERSE_TIME.findall(translation)):
         return 'quantity_or_unit_changed'
-    if quantities(source) != quantities(translation) or (
+    qsource, qtarget = measurement_anchors.verified_projection(source, translation) if KOREAN else (source, translation)
+    if quantities(qsource) != quantities(qtarget) or (
         Counter(SIGNED_NEGATIVE.findall(source)) != Counter(SIGNED_NEGATIVE.findall(translation))
     ):
         return 'quantity_or_unit_changed'
@@ -636,6 +846,10 @@ def rejection_reason(source, translation, keep_context=False, keep_terms=None):
         return 'number_changed'
     if Counter(SIGNIFICANCE.findall(source)) != Counter(SIGNIFICANCE.findall(translation)):
         return 'quantity_or_unit_changed'
+    if THRESHOLD.search(source):
+        labels = {threshold_label(source[:m.start()]) for m in THRESHOLD.finditer(source)}
+        if threshold_bindings(source, labels=labels) != threshold_bindings(translation, KOREAN, labels):
+            return 'notation_changed'
     if KOREAN and not preserves_scientific_context(source, translation):
         return 'scientific_context_missing'
     if KOREAN and MEAN_AND_SD.search(source) and not ('±' in translation and re.search(r'평균.*표준\s*편차', translation)):
@@ -657,19 +871,64 @@ def rejection_reason(source, translation, keep_context=False, keep_terms=None):
 
 
 def normalized_pdf_words(text):
+    # A PDF hyphen bullet used as an inline separator is unknown to some models.
+    text = re.sub(r'(?<=[^\W\d_])\s+⁃\s+(?=[^\W\d_])', ' - ', text)
     return re.sub(
         r'\b(one|two|three|four|multi|time|dose|high|low|[xyz])[-‐‑]\s+(?=dimensional\b|consuming\b|dependent\b|axis\b)',
         r'\1-', text, flags=re.I,
     )
 
 
+def verbal_product_input(text):
+    # Keep both operands of a verbal product together. Restrict the rewrite
+    # to a complete, unqualified definition with a simple named multiplier.
+    product = re.fullmatch(r'((?:[\w-]+ ){0,3}(?:clearance|rate|volume|dose)) is '
+                           r'(the (?:fraction|proportion) of [^,;.=!?]{3,130}?) multiplied by '
+                           r'(?:the )?((?:(?:total|renal|hepatic|systemic|plasma|mean|daily) ){0,2}'
+                           r'(?:clearance|rate|volume|dose))(\.?)', text, re.I)
+    if product and not re.search(r'\b(?:not|never|except|unless|plus|minus|divided|multiplied)\b', product[2], re.I):
+        return f'{product[1]} = {product[3]} × {product[2]}{product[4]}'
+    return text
+
+
 def model_input(text):
     text = normalized_pdf_words(text)
+    if recruitment := RECRUITMENT_CLAUSE.fullmatch(text):
+        cohort, qualifier, verb, start, end, site = recruitment.groups()
+        site = re.sub(r'\s+in the study$', '', site or '', flags=re.I)
+        site = re.sub(r'(?<=Otorhinolaryngology)\s+[-–]\s+(?=Head and Neck Surgery\b)', ' and ', site, flags=re.I)
+        text = f'From {start} to {end}, {cohort} {verb}{site}. They {qualifier}.'
+    text = ASA_RANGE.sub(lambda m: f'ASA grades {m[1]} to {m[2]}'.translate(ROMAN_GRADE), text)
+    text = re.sub(r'\b(systolic|diastolic) BP\b', r'\1 blood pressure', text, flags=re.I)
+    text = re.sub(r'\burinary (amounts?)\b', r'\1 in the urine', text, flags=re.I)
+    # "Input" can denote either quantity or rate. Expand only when the
+    # author explicitly qualifies the speed of entry into the compartment.
+    text = re.sub(r'\bdrug input into (the (?:systemic circulation|bloodstream|circulation))'
+                  r'(?=,\s*(?:no matter how|however) (?:slow|fast|rapid)\b)',
+                  r'the rate at which the drug enters \1', text, flags=re.I)
+    text = verbal_product_input(text)
+    text = re.sub(r'\b(fraction|proportion) of (?:the )?((?:PXQ|QZX)\d{4}) excreted unchanged\b',
+                  r'\1 of \2 that is excreted in unchanged form', text, flags=re.I)
+    text = re.sub(r'\b(?:i\.?v\.?|intravenous) bolus dose excreted unchanged\b',
+                  'dose excreted as unchanged drug after intravenous bolus administration', text, flags=re.I)
     text = re.sub(r'[μµ]\s+(?=(?:mol|[gLlMm])(?![A-Za-z]))', 'μ', text)
     text = re.sub(r'\bin vitro\s*[-‐‑–/]\s*in vivo\b', 'in vitro and in vivo', text, flags=re.I)
     text = re.sub(r'(?<=\w)\s+®', '®', text)
     text = re.sub(r'\b([A-Z]{2,})\s+−\s+([A-Z]{2,}\d+[A-Za-z0-9]*)\b', r'\1-\2', text)
     text = INLINE_SLOPE.sub(r'with a slope of \1', text)
+    text = MODEL_METABOLITES.sub(r'\1 that included \2 and its metabolites', text)
+    text = LIMITED_CONTRIBUTION.sub(
+        lambda match: f"{match['copula']} mainly caused by {match['main']}, while {match['minor']} contributed very little",
+        text)
+    text = re.sub(r'\bdissect(?=\s+the inhibitory effects?\b)', 'analyze', text, flags=re.I)
+    text = re.sub(r'\bmicro-\s*(?:vs\.?|versus)\s*therapeutic dose\b',
+                  'microdose compared with the therapeutic dose', text, flags=re.I)
+    text = re.sub(r'\bThe higher magnitude of (.{2,55}\bratio) (at [^,;]{3,90}) is consistent with\b',
+                  r'The fact that the \1 was higher \2 is consistent with', text, flags=re.I)
+    comparison = IMPLICIT_COMPARISON.search(text)
+    if comparison:
+        offset = comparison.end('a')
+        text = text[:offset] + f" for {comparison['first']}" + text[offset:]
     if MEAN_AND_SD.search(text) and re.search(r'\bunless otherwise specified\.$', text, re.I):
         prefix = re.sub(r'\s+unless otherwise specified\.$', '', text, flags=re.I)
         text = 'Unless otherwise specified, ' + prefix[0].lower() + prefix[1:] + '.'
@@ -694,6 +953,23 @@ def title_input(text):
 
 
 SCIENTIFIC_TERM_CORRECTIONS = (
+    (r'^(?!.*\bsynthetic\b).*\bsystolic\s+(?:BP|blood pressure)\b', r'합성\s*(?:혈압|BP)', '수축기 혈압'),
+    (r'\bdiastolic\s+(?:BP|blood pressure)\b', r'확장기\s*(?:이완기\s*)?혈압', '이완기 혈압'),
+    (r'\badenotonsillectomy\b', r'(?i:adenotonsillectomy)|아데노\s*톤실\s*절제술|선천성\s*절제술', '편도·아데노이드 절제술'),
+    (r'\bhead and neck surgery\b', r'머리\s*(?:와|및|그리고)\s*목\s*수술', '두경부외과'),
+    (r'\brenal clearance\b', r'(?:[Rr]enal|신장)\s*정리', '신장 청소율'),
+    (r'\bexcreted unchanged\b', r'불변\s*약으로\s*배설', '미변화체로 배설'),
+    (r'\b(?:dose|drug)\b.{0,50}\bexcreted unchanged\b', r'변경되지 않은 형태로 배설', '미변화체로 배설'),
+    (r'\b(?:fraction|proportion) of the [\w -]{0,32}dose excreted unchanged\b',
+     r'(?:복용량|투여량)의\s*일부분', '투여량의 분율'),
+    (r'\bsecretory transporters?\b', r'비서\s*운송업자', '분비 수송체'),
+    (r'\boral (?:doses?|dosing|administration)\b', r'구두\s*복용량', '경구 투여량'),
+    (r'\boral (?:doses?|dosing|administration)\b', r'구두\s*(?:투약|투여)', '경구 투여'),
+    (r'(?=.*\b(?:dose|drug|hepatic|renal|bolus|plasma)\b).*\btotal clearance\b',
+     r'(?:총|전체)\s*정리(?=[가-힣\s.,=×]|$)', '총 청소율'),
+    (r'\bqualifi(?:ed|cation)\b.{0,14}\b(?:PBPK\s+)?model\b', r'자격(?:이\s*(?:된|있는)|을\s*갖춘)', '검증된'),
+    (r'\befflux\b', r'\befflux\b', '유출'),
+    (r'\bpresystemic\s+(?:events|processes)\b', r'presystemic\s*(?:사건|이벤트|과정)', '전신 순환 전 과정'),
     (r'\bpositive electrospray ioni[sz]ation\b', r'양전자\s*분무\s*이온화', '양이온 전기분무 이온화'),
     (r'\badditive\b.{0,60}\berror models?\b', r'적분(?=\s*[,·]|(?:\s*오류|\s*오차))', '가산'),
     (r'\bpower functions?\b', r'전력\s*함수', '거듭제곱 함수'),
@@ -732,6 +1008,32 @@ def normalize_paper_terms(source, text):
     for original, mistranslated, corrected in SCIENTIFIC_TERM_CORRECTIONS:
         if re.search(original, source, re.I):
             text = re.sub(mistranslated, corrected, text)
+    if re.search(r'\bgeneral anesthesia\b', source, re.I):
+        text = re.sub(r'전신\s*(?:무감각|마취의)\s*밑에', '전신 마취하에', text)
+    if recruitment := RECRUITMENT_CLAUSE.fullmatch(source):
+        if re.search(r'\b(?:the )?department of .*head and neck surgery\b', recruitment['site'] or '', re.I):
+            text = re.sub(r'이비인후과(?:의 부)?\s*(?:와|및|그리고|[-–])\s*두경부외과(?:의 부)?', '이비인후과·두경부외과', text)
+        if ASA_RANGE.search(source):
+            text = ASA_RANGE.sub(lambda m: f'ASA {m[1]}~{m[2]}등급'.translate(ROMAN_GRADE), text)
+            text = re.sub(r'(ASA [IV~]+등급)(?:까지의|[을를]\s*가진)', r'\1의', text)
+    if re.search(r'\badenotonsillectomy\b', source, re.I):
+        text = re.sub(r'(편도·아데노이드 절제술)\s*를', r'\1을', text)
+    # A retained abbreviation identifies the pressure even when MT omits the
+    # modifier. Never relabel an explicitly opposite pressure.
+    for english, abbreviation, korean in [('systolic', 'SBP', '수축기'), ('diastolic', 'DBP', '이완기')]:
+        if re.search(rf'\b{english}\s+(?:BP|blood pressure)\s*\({abbreviation}\)', source, re.I):
+            text = re.sub(rf'(?<!수축기 )(?<!이완기 )(?<!수축기)(?<!이완기)(?:혈압|BP)\s*\({abbreviation}\)',
+                          f'{korean} 혈압({abbreviation})', text)
+    for number in re.findall(r'\bFig(?:ure|\.)\s+(\d+)\b', source, re.I):
+        if len(re.findall(rf'(?<![\w.]){number}(?!\w|\.\d)', source)) == 1:
+            text = re.sub(rf'숫자\s+{number}(?![\dA-Za-z]|\.\d)(?:\.(?=에서))?',
+                          f'그림 {number}', text, count=1)
+    panels = figure_panels(source)
+    if len(panels) == 1:
+        (figure, panel), count = next(iter(panels.items()))
+        if count == 1:
+            label = rf'{re.escape(figure)}\s*{re.escape(panel)}'
+            text = re.sub(rf'\(\s*숫자\s*({label})\s*\)', r'(그림 \1)', text, count=1, flags=re.I)
     if re.search(r'\bCovariates that improved model fit were retained\b', source, re.I):
         text = re.sub(r'개선된\s*모델\s*적합성은', '모델 적합도를 높인 공변량은', text)
         text = re.sub(r'향상\s*된\s*모델\s*fit를', '모델 적합도를 높인 공변량을', text, flags=re.I)
@@ -1050,6 +1352,25 @@ def preserve_aliases(text, original_terms, matcher):
     return candidate if not Counter(matcher.findall(candidate)) - original_terms else text
 
 
+@lru_cache(maxsize=256)
+def agreed_korean_reading(term):
+    """Two local noun-phrase inputs must corroborate a Hangul-only reading."""
+    source,target,engine=model()
+    def tokens(s):
+        if PROFILE['encoderVocabulary']=='target-id':
+            return [target.id_to_piece(i) for i in source.encode(model_input(s))]+['</s>']
+        return source.encode(s,out_type=str)+['</s>']
+    def gloss(h):
+        value=re.sub(r'(?:입니다)?[.]?$','',target.decode(h).strip()).strip()
+        return value.replace(' ','') if re.fullmatch('[가-힣 ]+',value) else ''
+    first,space,rest=term.partition(' ')
+    framed_term=(first.lower() if first.istitle() and rest.islower() else first)+space+rest
+    bare,framed=engine.translate_batch([tokens(term),tokens('The '+framed_term+'.')],beam_size=4,num_hypotheses=2,max_decoding_length=36)
+    a=[gloss(h) for h in bare.hypotheses];b=[gloss(h) for h in framed.hypotheses]
+    if a and b and 3<=len(a[0])<=24 and (a[0]==b[0] or len(set(a))==1 and a[0] in b):return a[0]
+    return ''
+
+
 def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, retry_drafts=False):
     started_at = perf_counter()
     requested = blocks
@@ -1072,16 +1393,39 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
     matcher = policy or compile_terms(keep_terms)
     best_effort = {}
 
+    def spellings(value):
+        if policy:
+            return Counter(spelling for _, spelling in policy.targets(value))
+        return Counter(matcher.findall(value)) if matcher else Counter()
+
+    def exact_term(value):
+        if policy:return policy.exact_fragment(value)
+        return value if matcher and matcher.fullmatch(value) else None
+
     def run(parts, titles=(), strict=(), alternatives=False, protect_context=False, protect_numbers=False, enforce_terms=False,
-            literal_marker='PXQ', extended=False):
+            literal_marker='PXQ', extended=False, protect_names=False, copy_facts=True, terms_only=False):
         if not parts:
             return [], []
         source, target, engine = model()
         inputs, indexes = [], []
-        literals, deferred = {}, {}
+        literals, deferred, bound = {}, {}, {}
+        condition_names = {}
         results = [None] * len(parts)
         reasons = ['input_too_long'] * len(parts)
         for index, part in enumerate(parts):
+            if KOREAN:
+                selected=spellings(part) if matcher else None
+                prepared=(measurement_anchors.cohort_summary.complete_groups(part) if not selected else None)
+                prepared=prepared or measurement_anchors.frame_translation(part,exact_term if selected else None)
+                if prepared and rejection_reason(part,prepared,index in strict,matcher) is None:
+                    # A request to restore a term must never replace verified site/statistic
+                    # pairs with an unrelated decoding. Keep the intact sentence and its
+                    # missing-term notice if the requested spelling cannot be placed.
+                    if enforce_terms and selected and not terms_satisfied(part,prepared):
+                        reasons[index]='term_not_preserved'
+                        continue
+                    results[index],reasons[index]=prepared,None
+                    continue
             # The converted shared vocabulary stores target labels. Use the
             # source token ID to look up each corresponding encoder input.
             plain = part
@@ -1092,6 +1436,12 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
                 if KOREAN:
                     plain = LEADING_LABEL.sub('', plain)
             if KOREAN:
+                if enforce_terms:
+                    product = verbal_product_input(plain)
+                    # A user term can include the verb or an article removed
+                    # by the rewrite. Preserve those matches first.
+                    if product != plain and spellings(plain) == spellings(product):
+                        plain = product
                 plain = written_durations(expand_order_magnitudes(plain))
                 plain = INTENSITY.sub('moderate to vigorous physical activity', plain)
                 plain = AVERAGE_ACTIVITY.sub(r'spend an average of \1 doing \2', plain)
@@ -1100,9 +1450,17 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
             if protect_context:
                 for pattern, marker, _ in CONTEXT_MARKERS:
                     plain = pattern.sub(marker, plain)
-            if protect_numbers or enforce_terms:
+            if KOREAN and copy_facts and (protect_numbers or enforce_terms or measurement_anchors.cohort_summary.lists(plain) or not measurement_anchors.cohort_source(plain)):
+                anchored, ss = measurement_anchors.mask(plain,matcher)
+                if ss:
+                    plain, bound[index] = anchored, ss
+            if protect_numbers or enforce_terms or protect_names:
                 if enforce_terms and policy:
-                    plain, literals[index], deferred[index] = policy.mask(plain)
+                    plain, literals[index], deferred[index] = policy.mask(plain, terms_only=terms_only)
+                elif protect_names:
+                    names = [word for word in re.findall(r'\b[^\W\d_]+\b', plain)
+                             if word.istitle() and not word.isascii() and source.unk_id() in source.encode(word)]
+                    plain, literals[index] = protect_literals(plain, compile_terms(names))
                 else:
                     plain, literals[index] = protect_literals(plain, matcher if enforce_terms else None)
                 plain = re.sub(r'(?<=[A-Za-z0-9])(?=PXQ\d{4})|(?<=PXQ\d{4})(?=[A-Za-z0-9])', ' ', plain)
@@ -1110,6 +1468,10 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
                     plain = re.sub(r'\bPXQ(?=\d{4}\b)', literal_marker, plain)
             if KOREAN:
                 plain = study_arm_names(plain, part)
+                condition = INHIBITOR_CONDITIONS.search(part)
+                if condition and condition[0] in plain:
+                    plain = plain.replace(condition[0], 'under VCT905', 1)
+                    condition_names[index] = condition['name']
                 plain = re.sub(r'\b(primary|secondary) outcome data were available for\b',
                                r'The researchers had \1 outcome data from', plain, flags=re.I)
             if PROFILE['encoderVocabulary'] == 'target-id':
@@ -1131,7 +1493,7 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
             prefix = LIST_PREFIX.match(part) if not KOREAN or index not in titles else None
             for tokens in output.hypotheses:
                 text = target.decode(tokens).strip()
-                if protect_numbers or enforce_terms:
+                if protect_numbers or enforce_terms or protect_names:
                     if literal_marker != 'PXQ':
                         text = re.sub(rf'(?<![A-Za-z0-9]){literal_marker}(?=\d{{4}}(?![A-Za-z0-9]))', 'PXQ', text, flags=re.I)
                     text = restore_literals(text, literals[index], deferred.get(index, ()))
@@ -1151,30 +1513,48 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
                     text = text.replace('농도 시간 프로파일', '농도–시간 프로파일')
                 elif KOREAN:
                     text = normalize_paper_terms(part, text)
+                    if index in condition_names:
+                        if len(INHIBITOR_MARKER.findall(text)) != 1:
+                            reasons[index] = 'scientific_context_missing'
+                            continue
+                        name = condition_names[index]
+                        text = re.sub(INHIBITOR_MARKER.pattern + r'\s*(?:에서|하에서|하에|조건에서|의 조건에서)?',
+                                      lambda _: f'{name} 억제제가 있는 조건과 없는 조건에서 ', text,
+                                      count=1, flags=re.I).strip()
                 if deferred.get(index):
                     # General Korean term normalization must not overwrite the glossary's spelling.
                     text = restore_markers(text, deferred[index])
                     if text is None:
                         reasons[index] = 'literal_changed'
                         continue
+                if index in bound:
+                    text = measurement_anchors.restore(text, bound[index])
+                    if text is None:
+                        reasons[index] = 'scientific_binding_changed'
+                        continue
+                elif KOREAN:
+                    text=measurement_anchors.localize_cohort(part,text,matcher)
                 if prefix:
                     text = prefix[1] + text
+                display = f'{SECTION_NAMES[heading[1].lower()]}: {text}' if heading else text
                 reasons[index] = 'output_too_long' if len(tokens) >= output_limit - 1 else rejection_reason(part, text, index in strict, matcher)
                 if enforce_terms and reasons[index] is None and not terms_satisfied(part, text):
                     reasons[index] = 'term_changed'
                 if reasons[index] is None:
-                    results[index] = f'{SECTION_NAMES[heading[1].lower()]}: {text}' if heading else text
+                    results[index] = display
                     break
-                if include_drafts and preserves_source_literals(part, text) and (
-                    not KOREAN or preserves_scientific_context(part, text)
-                ) and not re.search(r'\b(?:PXM|PXQ|QZX)\s*\d|⁇|\ufffd',
+                if include_drafts and not re.search(r'\b(?:PXM|PXQ|QZX)\s*\d|\b(?:IVT901|IVV902|FOT903|MVP904|VCT905)\b',
                     INLINE_MATH_ID.sub('', text), re.I) and (
-                    Counter(INLINE_MATH_ID.findall(part)) == Counter(INLINE_MATH_ID.findall(text))
+                    INLINE_MATH_ID.findall(part) == INLINE_MATH_ID.findall(text)
                 ) and (
-                    re.search(r'[가-힣]{2,}' if KOREAN else r'[A-Za-zÀ-ÖØ-öø-ÿ]{3,}', text)
+                    re.search(r'[가-힣]' if KOREAN else r'[A-Za-zÀ-ÖØ-öø-ÿ]{3,}', text)
                     and text.strip().casefold() != part.strip().casefold()
                 ):
-                    best_effort.setdefault(part, text)
+                    rank = (len(tokens) < output_limit - 1, not re.search(r'⁇|\ufffd', text),
+                            preserves_source_literals(part, text),
+                            not KOREAN or preserves_scientific_context(part, text))
+                    if part not in best_effort or rank > best_effort[part][0]:
+                        best_effort[part] = (rank, display, reasons[index])
         return results, reasons
 
     parts = []
@@ -1211,6 +1591,10 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
                 term = GLOSSARY_TERMS.get(parts[index].lower())
                 if term:
                     fixed[index] = term
+        if policy:
+            for i in range(start,len(parts)):
+                exact=policy.exact_fragment(parts[i])
+                if exact is not None:fixed[i]=exact
         ranges.append(range(start, len(parts)))
     important = {index for block, bounds in zip(blocks, ranges, strict=True)
                  if block['id'].startswith(('title-', 'abstract-')) for index in bounds}
@@ -1247,7 +1631,7 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
     numeric = [index for index in priority if results[index] is None and reasons[index] in {
         'number_changed', 'identifier_changed', 'notation_changed', 'quantity_or_unit_changed',
         'dose_route_changed_or_unclear', 'invalid_translation', 'chemical_name_changed',
-        'reference_identifier_changed',
+        'reference_identifier_changed', 'scientific_context_missing',
     } and retry_literals(parts[index])]
     if numeric:
         options, _ = run([parts[index] for index in numeric],
@@ -1270,6 +1654,15 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
                 results[index], reasons[index] = option, None
 
     if KOREAN:
+        # Transliterated proper names can contain glyphs outside the tokenizer
+        # vocabulary. Retry the original sentence, restoring each name exactly once per occurrence.
+        name_failures = [index for index in priority if results[index] is None and reasons[index] == 'invalid_translation'
+                         and any(word.istitle() and not word.isascii() for word in parts[index].split())]
+        options, _ = run([parts[i] for i in name_failures], alternatives=True, protect_names=True,
+                         strict={j for j, i in enumerate(name_failures) if i in important})
+        for index, option in zip(name_failures, options, strict=True):
+            if option is not None:
+                results[index], reasons[index] = option, None
         structured = [(index, result) for index in priority if results[index] is None
                       and (result := measurement_list(parts[index])) is not None]
         introductions, _ = run([head for _, (head, _) in structured], alternatives=True)
@@ -1279,6 +1672,43 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
             candidate = f'{head.rstrip(".:")}: {series}'
             if rejection_reason(parts[index], candidate, index in important, matcher) is None:
                 results[index], reasons[index] = candidate, None
+
+        schedules = [(index, parsed) for index in priority if results[index] is None
+                     and index not in titles and (parsed := timing_list(parts[index])) is not None]
+        # Copy each time, relation and row label from the parser. Decode only
+        # the shared introduction and the individual events, which may repeat.
+        fragments = dict.fromkeys(
+            fragment for _, (heading, head, rows) in schedules
+            for fragment in (heading, head, *(event for row in rows.values() for _, _, event in row))
+            if fragment and fixed_timing_phrase(fragment) is None)
+        decoded, _ = run(list(fragments), alternatives=True)
+        fragment_translations = dict(zip(fragments, decoded, strict=True))
+        for index, (heading, head, rows) in schedules:
+            introduction = fragment_translations[head]
+            label_text = fixed_timing_phrase(heading) or fragment_translations.get(heading)
+            if not introduction or (heading and not label_text):
+                continue
+            points = []
+            for label, row in rows.items():
+                events = []
+                for duration, relation, event in row:
+                    name = fixed_timing_phrase(event) or fragment_translations.get(event)
+                    if not name:
+                        break
+                    if re.match(r'^medication\s+and\s+', event, re.I):
+                        name = re.sub(r'^(?:의약품|약물|약)(?:\s*치료)?(?=\s*(?:및|과|와|\b))', '투약', name)
+                    if re.match(r'^completion of\b', event, re.I):
+                        name = re.sub(r'\s*완성$', ' 완료', name)
+                    duration = re.sub(r'\s*(?:minutes?|min)$', '분', duration, flags=re.I)
+                    events.append(' '.join(filter(None, (name.rstrip('. '), duration, TIMING_RELATIONS[relation]))))
+                if len(events) != len(row):
+                    break
+                points.append(f'{" 및 ".join(events)}({label})')
+            if len(points) == len(rows):
+                prefix = f'{label_text.rstrip(".: ")}: ' if label_text else ''
+                candidate = f'{prefix}{introduction.rstrip(".: ")}: {"; ".join(points)}.'
+                if rejection_reason(parts[index], candidate, index in important, matcher) is None:
+                    results[index], reasons[index] = candidate, None
 
     retry_parts, retry_ranges = [], {}
     for index, text in enumerate(results):
@@ -1316,6 +1746,51 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
             if rejection_reason(parts[index], combined, index in important, matcher) is None:
                 results[index] = combined
 
+    if KOREAN and include_drafts:
+        # If a decoder cannot copy all labels, render the exact bound sources and
+        # decode the intervening prose. Never silently discard an untranslated
+        # span. Mark the result for review since independent chunks can sound awkward.
+        fragments, plans = {}, {}
+        connectors={'and':'및','or':'또는','versus':'대','vs.':'대','of':'의','to':'~','by':'에 의해'}
+        for index, sentence in enumerate(parts):
+            if results[index] is not None or (matcher and spellings(sentence)):continue
+            ss=measurement_anchors.eligible(sentence,matcher)
+            if not ss:continue
+            # Only replace a rejected whole-sentence draft if it actually lost
+            # a bound fact, not just because another validator raised a warning.
+            old=best_effort.get(sentence)
+            if old and all(x.target in old[1] for x in ss) and not measurement_anchors.physical_mismatch(sentence,old[1]):
+                continue
+            plan=[];pos=0
+            def add_free(t):
+                t=t.strip()
+                if not t:return
+                if re.search('[A-Za-z]{2}',t) and t.lower() not in connectors and not re.fullmatch(r'(?:PXM\d{4}|[A-Z]{1,4})[\W\d]*',t):
+                    fragments[t]=None;plan.append((False,t))
+                else:plan.append((True,connectors.get(t.lower(),t)))
+            for x in ss:
+                add_free(sentence[pos:x.start]);plan.append((True,x.target));pos=x.end
+            add_free(sentence[pos:]);plans[index]=plan
+        if fragments:
+            decoded,_=run(list(fragments),alternatives=True,extended=True,copy_facts=False)
+            fragments.update(zip(fragments,decoded))
+        for index,plan in plans.items():
+            pieces=[t if fixed_piece else fragments[t] for fixed_piece,t in plan]
+            if not all(pieces):continue
+            candidate=' '.join(pieces)
+            if not re.search('[가-힣]',candidate) or measurement_anchors.physical_mismatch(parts[index],candidate):continue
+            # The integrity check is intentionally stricter than the best-effort
+            # display policy. A failed rescue cannot displace a better draft.
+            if rejection_reason(parts[index],candidate,index in important,matcher) is None:
+                best_effort[parts[index]]=((True,True,True,True),candidate,'scientific_alignment_review')
+                reasons[index]='scientific_alignment_review'
+        # Keep a readable whole-sentence review draft if segmentation also fails.
+        raw=[i for i in plans if parts[i] not in best_effort]
+        if raw:
+            opts,_=run([parts[i] for i in raw],alternatives=True,extended=True,copy_facts=False)
+            for i,value in zip(raw,opts):
+                if value:best_effort[parts[i]]=((True,False,False,False),value,'scientific_alignment_review')
+
     if retry_drafts:
         pending = [index for index, result in enumerate(results) if result is None]
         recovered, _ = run([parts[index] for index in pending],
@@ -1339,7 +1814,7 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
             expected = len(targets)
             if not expected:
                 continue
-            adjusted = (policy.restore_single_reading(targets, results[index]) if policy
+            adjusted = (policy.restore_known_readings(part, results[index]) if policy
                         else preserve_aliases(results[index], Counter(targets), matcher))
             if adjusted and adjusted != results[index] and rejection_reason(part, adjusted, index in important, matcher) is None:
                 results[index] = adjusted
@@ -1356,9 +1831,27 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
             if text is not None:
                 results[index], reasons[index] = text, None
                 missing_terms.discard(index)
+        # Dense numeric sentences sometimes lose a placeholder when EVERY
+        # term and number is masked. Leave unrelated numbers visible for a
+        # second alignment pass. Only project corroborated noun spans onto the
+        # accepted sentence; retain all its other words, formulas and numbers.
+        align = [i for i in retry_terms if i in missing_terms and results[i] and KOREAN and policy
+                 and any(rule.action=='keep' and ' ' in v for rule,v in policy.targets(parts[i]))]
+        witnesses,_ = run([parts[i] for i in align],{j for j,i in enumerate(align) if i in titles},
+                          strict={j for j,i in enumerate(align) if i in important},
+                          alternatives=True,enforce_terms=True,terms_only=True)
+        for i,witness in zip(align,witnesses,strict=True):
+            updated=policy.project_readings(parts[i],results[i],witness,agreed_korean_reading)
+            if updated!=results[i] and rejection_reason(parts[i],updated,i in important,matcher) is None:
+                results[i]=updated
+                if terms_satisfied(parts[i],updated):missing_terms.discard(i)
 
     translations, partial, skipped, drafts = [], [], unreadable.copy(), []
     for block, bounds in zip(blocks, ranges, strict=True):
+        if include_drafts:
+            for index in bounds:
+                if results[index] is None and parts[index] in best_effort:
+                    reasons[index] = best_effort[parts[index]][2]
         issues.extend(
             {'id': block['id'], 'sentence': sentence, 'reason': reasons[index]}
             for sentence, index in enumerate(bounds, 1) if results[index] is None
@@ -1369,7 +1862,7 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
                 for index in bounds:
                     row = draft_sentence(parts[index], results[index], reasons[index])
                     if results[index] is None and parts[index] in best_effort:
-                        row['candidate'] = best_effort[parts[index]]
+                        row['candidate'] = best_effort[parts[index]][1]
                     sentences_for_review.append(row)
                 drafts.append({'id': block['id'], 'sentences': sentences_for_review})
             preview = ' '.join(row.get('translation') or row.get('candidate') or row['text'] for row in sentences_for_review)

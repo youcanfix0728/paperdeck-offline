@@ -1,4 +1,6 @@
 import { extractLines, isFormula, isSectionSampleSize, paragraphsFromLines } from './pdf-layout.js';
+import { touchesLatinLigature, keepWrappedHyphen } from './pdf-inline.js';
+import { columnContinuationBlocks } from './page-continuation.js';
 
 const figureLabel = /^(?:fig\.\s*|f\s*i\s*g\s*u\s*r\s*e\s+)s?\d+[a-z]?(?:\s*$|[.:]|\s+(?!shows?\b|presents?\b|plots?\b|reports?\b|compares?\b|illustrates?\b|depicts?\b|summari[sz]es?\b|demonstrates?\b))/i;
 const inlineFigureOrTableReference = /^(?:fig\.\s*|(?:figure|table)\s+)(?:s?\d+\s*[a-z]?|[ivxlcdm]+)\s*[\])]/i;
@@ -106,6 +108,26 @@ export function pageGraphics(operators, viewport, ops, multiply) {
 }
 
 const overlapX = (line, box) => Math.min(line.x + line.width, box.right) - Math.max(line.x, box.left);
+
+// Body text continuing across a raster edge on several baselines provides
+// evidence that the raster sits behind that text. Keep ambiguous images.
+export function isProseBackdrop(box, lines, modelOwners, visualOwners) {
+  const heights = [];
+  const regions = new Set();
+  for (const line of lines) {
+    if (line.y < box.top || line.y > box.bottom) continue;
+    const inside = overlapX(line, box);
+    if (inside < line.height * 3) continue;
+    if (visualOwners.has(line.id)) return false;
+    const owner = modelOwners.get(line.id);
+    if (!owner || !['text', 'abstract', 'content'].includes(owner.role) ||
+        line.width - inside < line.height * 2 || (line.text.match(/\b[A-Za-z]{2,}\b/g) || []).length < 5) continue;
+    heights.push(line.y);
+    regions.add(owner);
+  }
+  return heights.length >= 5 && regions.size >= 2 &&
+    Math.max(...heights) - Math.min(...heights) >= (box.bottom - box.top) * .35;
+}
 
 function protectPanelCaptions(caption, lines, regions, mark) {
   // A multi-panel figure can have separate captions between the panels and
@@ -599,7 +621,47 @@ function firstPageRegions(lines, protectedLines, width, { rules }, modelOwners) 
   return groups;
 }
 
+// Copyright, funding and editorial metadata can run parallel to the abstract.
+// Keep their original ink. A label in ordinary body text is not a sidebar:
+// require distinct metadata fields and a sustained independent body column.
+export function protectPublicationSidebar(lines, protectedLines, width, height) {
+  const field = /^(citation|academic editor|editor|received|accepted|published|copyright|funding|competing interests|conflicts? of interest|data availability(?: statement)?|correspondence)\s*:/iu;
+  const labels = lines.filter(l => field.test(l.text) && l.width < width * .36 &&
+    (l.x < width * .28 || l.x > width * .56) && l.y > height * .07 && l.y < height * .93);
+  const visited = new Set();
+  for (const seed of labels) {
+    if (visited.has(seed)) continue;
+    const cluster = labels.filter(l => Math.abs(l.x-seed.x) < seed.height * .8).sort((a,b) => a.y-b.y);
+    cluster.forEach(l => visited.add(l));
+    if (new Set(cluster.map(l => field.exec(l.text)[1].toLowerCase())).size < 2) continue;
+    const start = cluster[0], last = cluster.at(-1), onLeft = start.x < width * .28;
+    const em = start.height, labelRight = Math.max(...cluster.map(l => l.x+l.width));
+    const body = lines.filter(l => l.y >= start.y-em*4 && l.y <= last.y+em*4 &&
+      l.width >= width*.33 && /[A-Za-z]{2,}\s+[A-Za-z]{2}/u.test(l.text) &&
+      (onLeft ? l.x >= labelRight+em*.3 : l.x+l.width <= start.x-em*.3));
+    if (body.length < 3 || Math.max(...body.map(l=>l.y))-Math.min(...body.map(l=>l.y)) < em*3) continue;
+    const insideLane = onLeft ? l => l.x+l.width < Math.min(...body.map(b=>b.x)) - em*.12 :
+      l => l.x > Math.max(...body.map(b=>b.x+b.width)) + em*.12;
+    let previous = start;
+    for (const line of lines) {
+      if (!insideLane(line) || line.width > width * .36 || line.height > em*1.28 ||
+          Math.abs(line.x-start.x) > em*1.05 && !/^open\s+access$/iu.test(line.text)) continue;
+      if (line.y < start.y) {
+        if (line.y >= start.y-em*6 && /^open\s+access$/iu.test(line.text)) protectedLines.set(line.id,'publication sidebar');
+        continue;
+      }
+      if (line.y > last.y && (line.y-previous.y > em*1.95 || line.y >= height*.93 ||
+          /^(?:abstract|introduction|methods|results|discussion|references)\b/iu.test(line.text))) break;
+      // Different material can start in the same lane after a large gap.
+      if (line.y < last.y && line.y-previous.y > em*5 && !field.test(line.text)) continue;
+      protectedLines.set(line.id,'publication sidebar');
+      previous = line;
+    }
+  }
+}
+
 function protectFrontMatter(lines, protectedLines, width, height, page) {
+  if (page <= 2) protectPublicationSidebar(lines, protectedLines, width, height);
   const mark = line => protectedLines.set(line.id, 'author or publication information');
   const structured = lines.find(line => line.y < height * .43 && /^background\s*:/i.test(line.text) &&
     lines.some(row => row.y > line.y && row.y < height * .58 && /^methods\s*:/i.test(row.text)) &&
@@ -778,14 +840,15 @@ function makeFrontGroup(role, rows, lines, protectedLines) {
     }
     let text = '';
     const pieces = sameRow.flatMap(line => line.pieces).sort((a, b) => a.x - b.x);
-    for (const piece of pieces) {
+    for (const [pieceIndex,piece] of pieces.entries()) {
       const small = piece.height < row.height * .83;
       const attached = small && /^[®™©\d/\w-]+$/.test(piece.text);
       const citation = role === 'body' && referenceNumber.test(piece.text) && followsProse(piece, row, bodyPieces.get(row));
       const label = citation ? '[' + piece.text.replace(/\s/gu, '') + ']' :
         piece.text === '®' ? '®' : attached && /^\d+$/.test(piece.text) && piece.y < row.baseline
         ? piece.text.replace(/\d/g, digit => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(digit)]) : piece.text;
-      text += `${text && !citation && !attached && !/^[,.)%]/.test(label) ? ' ' : ''}${label}`;
+      const inWord = touchesLatinLigature(pieces[pieceIndex-1],piece);
+      text += `${text && !citation && !attached && !inWord && !/^[,.)%]/.test(label) ? ' ' : ''}${label}`;
     }
     texts.push(text);
     return { ...row, width: right - row.x, top: Math.min(...sameRow.map(line => line.top)),
@@ -794,7 +857,7 @@ function makeFrontGroup(role, rows, lines, protectedLines) {
   let text = '';
   for (const next of texts) {
     if (/[A-Za-z][-‐‑­]$/.test(text) && /^[a-z]/.test(next)) {
-      const compound = /\b(?:high|low|non|dose|time|pH|fibrosarcoma)[-‐‑]$/i.test(text);
+      const compound = keepWrappedHyphen(text.slice(0,-1),next);
       text = (compound ? text : text.slice(0, -1)) + next;
     }
     else text += `${text ? ' ' : ''}${next}`;
@@ -812,6 +875,65 @@ function repairMicroGlyphs(items, fonts) {
     if (!/(?:^|\+)Universal-GreekwithMathPi$/.test(font?.name || '') || font.differences?.[3] !== 'H9262') return item;
     return { ...item, str: item.str.replaceAll('\x03', '\u03bc'), repaired: true };
   });
+}
+
+// The text layer can lose a glyph even though the paint operator retains
+// its font slot. Match a single painted glyph back to its *own* PDF origin.
+export function recoverComparisonGlyphs(items, fonts, operators, ops, multiply) {
+  const broken = new Map();
+  for (const item of items) {
+    if (item.str?.trim() !== '\ufffd' || !fonts.has(item.fontName)) continue;
+    if (!broken.has(item.fontName)) broken.set(item.fontName, []);
+    broken.get(item.fontName).push(item);
+  }
+  if (!broken.size) return items;
+  const signs = new Map([['greaterequal', '≥'], ['lessequal', '≤'], ['greater', '>'], ['less', '<'],
+    ['uni2265', '≥'], ['uni2264', '≤']]);
+  const identity = [1, 0, 0, 1, 0, 0], stack = [], recovered = new Map();
+  let matrix = identity, line = identity, font, rise = 0, atLineOrigin = false;
+  for (let i = 0; i < operators.fnArray.length; i++) {
+    const op = operators.fnArray[i], args = operators.argsArray[i] || [];
+    if (op === ops.save || op === ops.paintFormXObjectBegin) {
+      stack.push({ matrix, font, rise, line, atLineOrigin });
+      if (op === ops.paintFormXObjectBegin && args[0]) matrix = multiply(matrix, args[0]);
+    } else if (op === ops.restore || op === ops.paintFormXObjectEnd) {
+      if (stack.length) ({ matrix, font, rise, line, atLineOrigin } = stack.pop());
+    } else if (op === ops.transform) matrix = multiply(matrix, args);
+    else if (op === ops.setFont) font = args[0];
+    else if (op === ops.setTextRise) rise = args[0];
+    else if (op === ops.beginText || op === ops.setTextMatrix) {
+      line = op === ops.beginText ? identity : (args.length === 1 ? args[0] : args);
+      atLineOrigin = true;
+    } else if (op === ops.moveText || op === ops.setLeadingMoveText) {
+      if (line) line = multiply(line, [1, 0, 0, 1, args[0], args[1]]);
+      atLineOrigin = Boolean(line);
+    } else if (op === ops.nextLine || op === ops.nextLineShowText || op === ops.nextLineSetSpacingShowText) {
+      line = null;
+      atLineOrigin = false;
+    } else if (op === ops.showText || op === ops.showSpacedText) {
+      const glyph = args[0]?.length === 1 ? args[0][0] : null;
+      if (atLineOrigin && broken.has(font) && glyph?.unicode === '\ufffd') {
+        const face = fonts.get(font), code = glyph.originalCharCode;
+        const name = face.differences?.[code] || face.defaultEncoding?.[code];
+        let sign = signs.get(name);
+        // OMS Computer Modern math symbols encode <= and >= in octal 024/025.
+        // Explicitly reencoded slots have precedence over this encoding.
+        if (!name && /^(?:[A-Z]{6}\+)?(?:TeX_CM_Maths_Symbols|CMSY\d+)$/i.test(face.name)) {
+          sign = ({ 20: '≤', 21: '≥' })[code];
+        }
+        const m = multiply(matrix, line);
+        const matches = broken.get(font).filter(item =>
+          Math.abs(item.transform[4] - m[4] - rise*m[2]) < .12 &&
+          Math.abs(item.transform[5] - m[5] - rise*m[3]) < .12);
+        if (matches.length === 1) {
+          const item = matches[0];
+          recovered.set(item, recovered.has(item) && recovered.get(item) !== sign ? null : sign);
+        }
+      }
+      atLineOrigin = false;
+    }
+  }
+  return items.map(item => recovered.get(item) ? { ...item, str: recovered.get(item), repaired: true } : item);
 }
 
 // Use one reference width so zooming cannot change paragraph IDs or which text
@@ -852,7 +974,8 @@ function orderModelParagraphs(paragraphs, owners) {
 
 export function layoutForTranslation(page, viewport, content, operators, pdfjs, modelRegions = [], captureInlineMath = false) {
   const canonical = page.getViewport({ scale: viewport.scale * 780 / viewport.width, rotation: viewport.rotation });
-  const items = repairMicroGlyphs(content.items, page.commonObjs).map(item => {
+  const decoded = recoverComparisonGlyphs(content.items, page.commonObjs, operators, pdfjs.OPS, pdfjs.Util.transform);
+  const items = repairMicroGlyphs(decoded, page.commonObjs).map(item => {
     const font = page.commonObjs?.has(item.fontName) ? page.commonObjs.get(item.fontName) : null;
     const bold = font?.bold || font?.black || /bold|black|demi|[.-]heavy/iu.test(font?.name || '');
     return bold ? { ...item, bold: true } : item;
@@ -870,14 +993,18 @@ export function layoutForTranslation(page, viewport, content, operators, pdfjs, 
   }
   const modelOwners = layoutModelOwners(lines, modelRegions, canonical);
   const visualOwners = layoutModelOwners(lines, modelRegions, canonical, modelVisualRoles);
+  const backdrops = new Set(art.images.filter(box => isProseBackdrop(box, lines, modelOwners, visualOwners)));
+  art.images = art.images.filter(box => !backdrops.has(box));
+  art.regions = art.regions.filter(box => !backdrops.has(box));
   const protectedLines = protectedText(lines, canonical.width, canonical.height, page.pageNumber, art, modelOwners, visualOwners);
   const earlyPage = page.pageNumber <= 3;
   if (earlyPage) protectFrontMatter(lines, protectedLines, canonical.width, canonical.height, page.pageNumber);
   const hasAbstract = earlyPage && lines.some(line => abstractLabel.test(line.text) &&
     (page.pageNumber === 1 || line.y < canonical.height * .45));
   const regions = hasAbstract ? firstPageRegions(lines, protectedLines, canonical.width, art, modelOwners) : [];
-  const paragraphs = orderModelParagraphs(
+  const ordered = orderModelParagraphs(
     paragraphsFromLines(lines, canonical.width, protectedLines, regions, modelOwners), modelOwners);
+  const paragraphs = columnContinuationBlocks(ordered, canonical.width, canonical.height);
   const assignedLines = new Set(paragraphs.flatMap(block => block.lines.map(line => line.id)));
   // A body line can disappear before the model ever sees it. Report prose
   // without an owner, including prose mistakenly classified as an equation.

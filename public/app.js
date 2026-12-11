@@ -2,7 +2,7 @@ import { translationBatches, validateTranslationResponse } from '/translation-ba
 import * as pdfjs from '/vendor/pdfjs/pdf.mjs';
 import { layoutForTranslation } from '/pdf-protection.js';
 import { pageContinuation, continuationBlocks } from '/page-continuation.js';
-import { academicProse, appendNotation, loadTranslationTypeface, paintTranslationLayer } from '/translation-overlay.js';
+import { academicProse, appendDetails, appendNotation, loadTranslationTypeface, paintTranslationLayer } from '/translation-overlay.js';
 import { detectedFormulaTiles, fitInlineBlocks, inlineCandidates, needsInlineRecovery } from '/inline-translation.js';
 import { chatSelection, refreshChatConnection, setBasicConnection } from '/chat-connection.js';
 import { cleanPaperTerms, normalizeGlossaryRules, pageDefinitionTerms, parseGlossaryRules,
@@ -19,7 +19,8 @@ const spreadPreference = 'paperdeck-spread-enabled';
 const translationsKey = 'layoutTranslationsV20';
 const partialKey = 'layoutPartialV20';
 const historyKey = 'layoutPageResultsV1';
-const translationRevision = 18;
+const translationRevision = 19;
+const paperTermRevision = 2;
 const defaultPair = { source: 'en', target: 'ko', glossary: true };
 const languageNames = new Intl.DisplayNames(['ko'], { type: 'language' });
 const pairLabel = pair => `${languageNames.of(pair.source)} 논문 · ${languageNames.of(pair.target)} 번역`;
@@ -64,7 +65,7 @@ function selectTranslationProfile(doc, keepTerms) {
   const { dictionary, rules } = doc.glossary;
   const glossary = dictionary || doc.glossary.fullMesh || rules.length ? doc.glossary : null;
   // Increment the glossary profile revision when the bundled dictionary or matching policy changes.
-  const key = keepTerms ? JSON.stringify(glossary ? [5, glossary, ...doc.terms] : [2, ...doc.terms]) : '';
+  const key = keepTerms ? JSON.stringify(glossary ? [6, glossary, ...doc.terms] : [3, ...doc.terms]) : '';
   doc.activeGlossary = keepTerms ? glossary : null;
   if (!doc.profiles.has(key)) {
     const record = doc.record.translationRevision === doc.translationRevision ? doc.record : {};
@@ -82,8 +83,7 @@ function selectTranslationProfile(doc, keepTerms) {
   Object.assign(doc, doc.profiles.get(key));
 }
 
-async function paperTerms(doc) {
-  if (doc.terms !== null) return doc.terms;
+async function suggestedPaperTerms(doc) {
   doc.termTask ||= Promise.all(Array.from({ length: Math.min(3, doc.pdf.numPages) }, async (_, index) => {
     const drawn = doc.pages[index]?.layout;
     if (drawn) return drawn.paragraphs.map(block => block.text.replace(/\bPXM\d{4}\b/g, ' ')).join('\n').slice(0, 18000);
@@ -91,10 +91,23 @@ async function paperTerms(doc) {
     const [content, operators] = await Promise.all([page.getTextContent(), page.getOperatorList()]);
     return layoutForTranslation(page, page.getViewport({ scale: 1 }), content, operators, pdfjs)
       .paragraphs.map(block => block.text).join('\n').slice(0, 18000);
-  })).then(excerpts => rankPaperTerms(doc.title, excerpts)).catch(() => rankPaperTerms(doc.title, []));
+  })).catch(() => []).then(excerpts => ({ current: rankPaperTerms(doc.title, excerpts),
+    legacy: doc.termMode === 'legacy' ? rankPaperTerms(doc.title, excerpts, {legacy:true}) : null }));
   return doc.termTask;
 }
 
+async function paperTerms(doc) {
+  if (doc.terms !== null) return doc.terms;
+  const {current, legacy} = await suggestedPaperTerms(doc);
+  const old = cleanPaperTerms(doc.record.paperTerms || []);
+  // Older libraries saved edited and automatic lists in the same field.
+  // Replace an identifiable old default, preserve an ambiguous/edited list.
+  const edited = doc.termMode === 'legacy' && ![current,legacy].some(v => JSON.stringify(v) === JSON.stringify(old));
+  doc.termMode = edited ? 'user' : 'auto';
+  return doc.terms = edited ? old : current;
+}
+
+const savedTermSettings = doc => ({paperTerms:doc.terms, paperTermsMode:doc.termMode, paperTermRevision});
 async function savePaper(doc, changes, pageTranslations = [], completion, pageLayout) {
   const profileKey = doc.profileKey;
   const db = await database;
@@ -267,11 +280,13 @@ async function openPdf(file, stored) {
     const pair = localHealth.translationPair || defaultPair;
     const doc = {
       id: record.id, record, title, pdf, loadingTask, zoom: 1, number: 1, base,
-      pair, translationRevision: `${translationRevision}:${pair.revision || pair.target}`,
+    pair, translationRevision: `${translationRevision}.12:${pair.revision || pair.target}`,
       pages: [], enabled: localStorage.getItem(translationPreference) !== 'false',
       spreadPreferred: localStorage.getItem(spreadPreference) === 'true',
       scope: 'page', batchPaused: false,
-      terms: Array.isArray(record.paperTerms) ? cleanPaperTerms(record.paperTerms) : null,
+      terms: Array.isArray(record.paperTerms) && (record.paperTermsMode === 'user' ||
+        record.paperTermsMode === 'auto' && record.paperTermRevision === paperTermRevision) ? cleanPaperTerms(record.paperTerms) : null,
+      termMode: record.paperTermsMode || (Array.isArray(record.paperTerms) ? 'legacy' : 'auto'),
       glossary: { dictionary: record.paperGlossary?.dictionary === true,
         ...(record.paperGlossary?.fullMesh && { fullMesh: true }),
         rules: normalizeGlossaryRules(record.paperGlossary?.rules) || [] },
@@ -303,7 +318,7 @@ async function openPdf(file, stored) {
     $('toast').hidden = true;
     initializePages(doc, first);
     displayPage(doc, 1);
-    savePaper(doc, { digest, updatedAt: Date.now(), ...(doc.terms !== null && { paperTerms: doc.terms }) })
+    savePaper(doc, { digest, updatedAt: Date.now(), ...(doc.terms !== null && savedTermSettings(doc)) })
       .catch(() => notice('이 PDF를 최근 목록에 저장하지 못했습니다.'));
   } catch (error) {
     loadingTask?.destroy().catch(() => {});
@@ -459,9 +474,11 @@ function showTranslation(doc, entry) {
     button.addEventListener('click', () => goToPage(entry.number - 1));
     line.replaceChildren(button);
   }
-  for (const { cover, node } of fitted) {
+  for (const { block, cover, node } of fitted) {
     layer.prepend(cover);
     layer.append(node);
+    if (doc.partial.has(block.id)) appendDetails(layer, block, entry.wrapper.clientWidth, entry.wrapper.clientHeight,
+      () => $('translationReport').click(), true);
   }
   for (const block of standard.filter(block => !translations.has(block.id))) {
     const first = block.lines[0];
@@ -825,7 +842,7 @@ async function translatePage(doc, number, controller, active, retryDrafts) {
             ...(retryDrafts && { retryDrafts: true }),
             ...(doc.pair.revision && { modelRevision: doc.pair.revision }),
             ...(doc.profileKey && { keepTerms: cleanPaperTerms([...definitions, ...doc.terms]) }),
-            ...(doc.activeGlossary && { terminology: doc.activeGlossary }) }),
+            ...(doc.profileKey && { terminology: doc.activeGlossary || {dictionary: false, rules: []} }) }),
           signal: controller.signal,
         });
         const result = await response.json().catch(error => { if (response.ok) throw error; return {}; });
@@ -1141,8 +1158,20 @@ $('translationSettingsBtn').onclick = async () => {
   const terms = await paperTerms(doc);
   if (!dialog.open || current !== doc) return;
   field.value = terms.join('\n');
+  field.dataset.initial = JSON.stringify(terms);
+  field.dataset.mode = doc.termMode;
   field.disabled = save.disabled = false;
   $('paperTermsStatus').textContent = `최대 ${termLimit}개까지 저장합니다.`;
+};
+$('resetPaperTerms').onclick = async () => {
+  const doc = current, field = $('paperTerms');
+  if (!doc || field.disabled) return;
+  const {current: terms} = await suggestedPaperTerms(doc);
+  if (current !== doc || !$('translationSettingsDialog').open) return;
+  field.value = terms.join('\n');
+  field.dataset.initial = JSON.stringify(terms);
+  field.dataset.mode = 'auto';
+  $('paperTermsStatus').textContent = '자동 추천을 불러왔습니다. 적용하면 저장합니다.';
 };
 $('cancelTranslationSettings').onclick = () => $('translationSettingsDialog').close();
 let meshRequest;
@@ -1229,7 +1258,8 @@ $('translationSettingsForm').onsubmit = event => {
   doc.glossary = { dictionary: $('useMeshTerms').checked,
     ...($('useFullMesh').checked && { fullMesh: true }), rules };
   doc.terms = cleanPaperTerms($('paperTerms').value.split(/\r?\n/u));
-  savePaper(doc, { paperTerms: doc.terms, paperGlossary: doc.glossary }).catch(() => notice('용어 목록을 저장하지 못했습니다.'));
+  doc.termMode = JSON.stringify(doc.terms) === $('paperTerms').dataset.initial ? $('paperTerms').dataset.mode : 'user';
+  savePaper(doc, { ...savedTermSettings(doc), paperGlossary: doc.glossary }).catch(() => notice('용어 목록을 저장하지 못했습니다.'));
   selectTranslationProfile(doc, keepTerms);
   if (previous === doc.profileKey) return;
   stopTranslation(doc);
@@ -1251,10 +1281,11 @@ $('retryTranslation').onclick = () => scheduleTranslation(current, true);
 const validationReasons = {
   number_changed: '수치 불일치', identifier_changed: '식별자 불일치', notation_changed: '기호 불일치',
   scientific_context_missing: '연구 조건 누락',
+  scientific_binding_changed: '수식 또는 측정 대상 확인', scientific_alignment_review: '수식·측정값 주변의 문장 연결 확인',
   quantity_or_unit_changed: '수량 또는 단위 불일치', reference_identifier_changed: '인용 표기 불일치',
   dose_route_changed_or_unclear: '투여 경로 불일치', experimental_context_changed: '실험 조건 불일치',
   literal_changed: '원문 표기 불일치', term_changed: '용어 불일치', copied_source_prose: '원문 문장 잔류',
-  invalid_translation: '번역 문장 검증 실패', input_too_long: '입력 문장 길이 초과', output_too_long: '번역 길이 초과',
+  invalid_translation: '번역 표현 확인', input_too_long: '입력 문장 길이 초과', output_too_long: '번역 길이 초과',
 };
 $('translationReport').onclick = () => {
   const doc = current;
@@ -1272,7 +1303,7 @@ $('translationReport').onclick = () => {
       unreadable ? `${unreadable}문단은 PDF에서 글자나 기호를 읽지 못해 원문을 유지했습니다.` : '',
       rejected ? `${rejected}문단에서 표시할 번역을 얻지 못해 원문을 유지했습니다.` : '',
       oversized ? `그중 ${oversized}문단은 한 번에 처리할 수 있는 길이를 넘었습니다.` : '',
-      incomplete ? `${incomplete}문단에 추가 확인 표시를 붙였습니다. 원문과 검증 사유를 확인할 수 있습니다.` : '',
+      incomplete ? `${incomplete}문단의 번역을 지면에 표시했습니다. 물음표를 눌러 원문과 대조할 수 있습니다.` : '',
       overflow ? `${overflow}문단의 번역을 지면에 배치하지 못했습니다.` : '',
     ].filter(Boolean)) {
       const paragraph = document.createElement('p');
@@ -1304,7 +1335,7 @@ $('translationReport').onclick = () => {
     for (const { id, issues, sentences } of message?.review || []) {
       const card = document.createElement('article');
       const heading = document.createElement('h4');
-      heading.textContent = [...new Set(issues.map(({ reason }) => validationReasons[reason] || '번역 검증 실패'))].join(' · ');
+      heading.textContent = [...new Set(issues.map(({ reason }) => validationReasons[reason] || '추가 확인'))].join(' · ');
       card.append(heading);
       for (const sentence of sentences) {
         const row = document.createElement('p');
@@ -1320,7 +1351,7 @@ $('translationReport').onclick = () => {
             appendNotation(preview, `확인 필요 · ${academicProse(sentence.candidate, doc.pair.target)}`, tiles);
             card.append(preview);
           }
-          label.textContent = `원문 · ${validationReasons[sentence.reason] || '검증 실패'} `;
+          label.textContent = `원문 · ${validationReasons[sentence.reason] || '추가 확인'} `;
           const original = document.createElement('span');
           original.lang = doc.pair.source;
           appendNotation(original, sentence.text, tiles);

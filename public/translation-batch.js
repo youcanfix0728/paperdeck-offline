@@ -41,3 +41,4 @@ export function validateTranslationResponse(batch, reply) {
         (sentence.reason !== null && typeof sentence.reason !== 'string')))) invalid();
   }
 }
+

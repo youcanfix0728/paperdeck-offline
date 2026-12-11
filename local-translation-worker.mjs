@@ -1,6 +1,13 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
+// A short paragraph and a full page with glossary retries have different CPU costs.
+export function localTranslationTimeoutMs(blocks, withTerms = false) {
+  const chars = blocks.reduce((total, block) => total + block.text.length, 0);
+  const estimate = 12000 + chars * (withTerms ? 14 : 8) + blocks.length * (withTerms ? 450 : 250);
+  return Math.min(180000, Math.max(30000, estimate));
+}
+
 // Each request is one page. Keep the model in one worker and serialize access
 // instead of letting multiple page requests start competing inference processes.
 function validTranslation(result) {

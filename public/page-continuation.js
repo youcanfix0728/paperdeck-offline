@@ -1,3 +1,5 @@
+import { keepWrappedHyphen } from './pdf-inline.js';
+
 // Keep the PDF's original boxes. Only the translation inputs span page edges.
 const endOfSentence = /[.!?](?:["”’)\]]|\s*\[[\d,– -]+\])*(?=\s+(?:[A-Z“"]|\d+[.)]\s)|\s*$)/g;
 const abbreviation = /\b(?:[A-Z]|et al|e\.g|i\.e|Fig|Eq|No|Ref|Dr|vs)\.$/i;
@@ -20,6 +22,31 @@ function paragraphEdge(layout, width, edge) {
   return edge === 'start' ? prose[0] : prose.at(-1);
 }
 
+export function columnContinuationBlocks(paragraphs, width, height) {
+  const updated = [...paragraphs];
+  for (let i = 1; i < paragraphs.length; i++) {
+    const left = updated[i - 1], right = paragraphs[i];
+    if ((left.role && left.role !== 'body') || (right.role && right.role !== 'body') ||
+        left.x + left.width > right.x - width * .02 ||
+        right.x - left.x < width * .28 || right.top >= left.top ||
+        left.lines.at(-1).bottom < height * .72 || right.top > height * .62 ||
+        Math.abs(left.fontSize - right.fontSize) > left.fontSize * .18) continue;
+    const split = sentenceBoundaries(left.text).at(-1);
+    if (!split || split >= left.text.length || !/^[a-z]{2,}\s/u.test(right.text)) continue;
+    const tail = left.text.slice(split).trim();
+    const end = sentenceBoundaries(right.text)[0];
+    // A text-only tail may move into the next column. A tile anchored in the
+    // old column cannot move with it. Require a clear syntactic dependency.
+    if (!end || tail.length > 550 || end > 550 ||
+        !connective.test(tail) || pageLinkedMath.test(tail)) continue;
+    const receiver = right.id + '-column-context';
+    updated[i - 1] = { ...left, id: left.id + '-column-head',
+      text: left.text.slice(0, split).trimEnd(), sourceText: left.text, columnTailAt: receiver };
+    updated[i] = { ...right, id: receiver, text: tail + ' ' + right.text, sourceText: right.text };
+  }
+  return updated;
+}
+
 export function pageContinuation(left, right) {
   if (!left?.layout || !right?.layout) return null;
   const last = paragraphEdge(left.layout, left.width, 'end');
@@ -39,7 +66,7 @@ export function pageContinuation(left, right) {
       /^[•*–]|^[a-z][.)]\s|^\(?\d+[.)]\s/i.test(rightText) || pageLinkedMath.test(tail + rightText.slice(0, end))) return null;
   const prefix = rightText.slice(0, end);
   const wrap = /[a-z][-\u00ad‐]$/i.test(tail) && /^[a-z]/.test(prefix);
-  const keepHyphen = /\b(?:high|low|non|dose|time|self|well)[-‐]$/i.test(tail);
+  const keepHyphen = wrap && keepWrappedHyphen(tail.slice(0,-1),prefix);
   const stem = wrap && !keepHyphen ? tail.slice(0, -1) : tail;
   return { outgoing: last.id, incoming: first.id, prefix, tail,
     completed: stem + (wrap ? '' : ' ') + prefix };
