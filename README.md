@@ -1,21 +1,21 @@
-# Paperdeck r19 · Windows x64
+# Paperdeck r20 Medical · Windows x64
 
-영문 연구 논문 PDF를 Windows에서 한국어로 읽는 오프라인 리더입니다. 페이지 위에서 원문과 번역을 전환하고, 필요한 전문 용어는 영어로 유지할 수 있습니다.
+영문 논문 PDF를 한국어로 읽는 오프라인 리더입니다. 원래 지면에서 번역과 원문을 전환할 수 있습니다. 영어 용어 유지와 논문별 용어집을 지원합니다.
 
-## Windows x64에서 시작
+[Windows 전체판](https://github.com/youcanfix0728/paperdeck-offline/releases/download/r20/Paperdeck-r20-Medical-Windows-x64.zip) · [r19용 업데이트](https://github.com/youcanfix0728/paperdeck-offline/releases/download/r20/Paperdeck-r19-to-r20-Windows-x64.zip) · [릴리스와 체크섬](https://github.com/youcanfix0728/paperdeck-offline/releases/tag/r20)
 
-1. [r19 Windows 프리릴리스](https://github.com/youcanfix0728/paperdeck-offline/releases/tag/r19)에서 `Paperdeck-r19-Windows-x64.zip`을 받습니다. 기존 버전이 실행 중이면 먼저 종료합니다. [r18](https://github.com/youcanfix0728/paperdeck-offline/releases/tag/r18)은 별도로 보관할 수 있습니다.
-2. ZIP을 폴더에 풀고 그 폴더에서 `Paperdeck.exe`를 실행합니다. 포터블 폴더의 파일을 함께 보관하세요.
-3. 브라우저에서 **PDF 열기**를 누르고, 번역을 켭니다. 번역에는 계정이나 API 키가 필요 없습니다. Windows에서 실행 파일 확인이 필요하면 릴리스에 게시한 SHA-256으로 다운로드를 대조할 수 있습니다.
+## 설치와 사용
 
-기본 주소는 `localhost:4173`입니다. 기존 버전이 사용 중이면 기존 서버를 종료하지 않고 `localhost:42719`를 사용합니다. 브라우저의 라이브러리와 설정은 주소별로 저장됩니다. 이전 라이브러리를 그대로 열고 싶다면 이전 서버를 종료하고 기본 주소에서 실행하세요.
+- 처음이라면 전체판 ZIP을 새 폴더에 모두 풀고 `Paperdeck.exe`를 실행하세요. 기본 번역에는 계정과 API 키가 필요 없습니다.
+- [공식 r19 Windows 포터블](https://github.com/youcanfix0728/paperdeck-offline/releases/tag/r19)을 이미 가지고 있다면 **r19 폴더를 새 폴더로 복사**한 다음 복사본의 Paperdeck.exe 옆에 업데이트 ZIP의 내용을 덮어쓰세요. 폴더를 한 겹 더 만들지 마세요. 다른 버전이나 직접 교체한 모델에는 전체판을 사용하세요.
+- **⚙ 번역 설정 → 오프라인 번역 모델**에서 기본 선택인 **r20 Medical · 의약학**과 **r19 기본**을 바꿀 수 있습니다. PDF를 열기 전에도 선택 가능합니다. 적용 시 이전 모델의 번역은 다시 만들고, 다음 논문에도 선택을 유지합니다.
+- 리더 주소는 localhost:42720이며 사용 중이면 42721을 시도합니다. 주소가 달라지면 브라우저의 문서 목록과 설정도 분리됩니다. ZIP 파일의 SHA-256을 릴리스의 SHA256SUMS.txt와 대조할 수 있습니다.
 
-## r19 변경점
+## r20 Medical 변경점
 
-- 의약학 영한 대응 구간 1,000쌍을 이용해 추가 학습한 오프라인 번역 모델을 포함합니다. [모델 설명과 한계](MODEL_CARD.md) · [출처](MODEL_SOURCES.md)
-- 합자와 줄바꿈으로 나뉜 용어 복원, 영어 자동 추천과 사용자 지정 번역, 출판 정보 열과 초록 분리를 개선했습니다.
-- 수식과 측정값을 검사하고 용어를 유지할 때도 혈압 측정 부위와 통계값이 함께 표시되도록 개선했습니다. 긴 쪽은 분량과 용어 처리에 따라 번역 시간을 조정합니다.
-- 자동 추천이나 MeSH를 켜도 일부 용어가 누락될 수 있습니다. 운동 강도, 연령, 단위처럼 해석에 중요한 부분은 원문과 대조하세요. 이 버전은 연구용 미리보기입니다.
+- r19 체크포인트에 의약학 등 20,000쌍을 추가 학습했습니다. 공통 모델 한 벌과 6,714,298바이트의 차이 파일을 담았습니다. Medical을 고르면 메모리에서 원래 r20 INT8 모델을 복원하고 해시를 검사합니다. 전환 시 이전 번역 프로세스를 종료합니다.
+- 수정 1의 그림 패널 뒤 문장 누락, 음수 부호와 연구군 연결, 본문 아래첨자 및 수식 보호 개선을 포함합니다. r19 기본을 골라도 같은 리더 보완이 적용됩니다.
+- 비상업적 연구·읽기를 위한 시험판입니다. 의약학은 학습 분야를 가리킵니다. 경고 없이 빠지는 내용이나 오역이 남을 수 있습니다. 투여량, 부호, 단위와 비교 방향은 원문을 확인하세요. [모델 설명](MODEL_CARD.md) · [학습 출처](MODEL_SOURCES.md)
 
 ## 구현과 검증
 
@@ -26,10 +26,10 @@
 
 소스를 실행하려면 Node.js와 npm을 설치해 `npm ci`를 실행하고, 배포 파일의 `translation-local/.venv`와 `translation-local/models`를 소스의 같은 경로에 둔 뒤 `npm start`를 실행합니다. 기존 Git 작업본과 폴더를 분리하면 버전별 동작을 비교할 수 있습니다.
 
-`node --test tests/*.mjs`로 JavaScript 테스트를, `python -m pytest translation-local/test_*.py`로 Python 검증을 실행합니다. `tests/test_offline_export.py`는 런타임이 준비된 환경에서 PDF 내보내기를 실행합니다.
+`node --test tests/test-*.mjs`로 JavaScript 테스트를, `python -m unittest discover -s translation-local -p "test_*.py"`로 Python 검증을 실행합니다. `tests/test_offline_export.py`는 런타임이 준비된 환경에서 PDF 내보내기를 실행합니다.
 
-같은 런타임을 사용해 포터블을 조립하려면 Python 3.11 이상에서 `python windows/build_portable.py Paperdeck-r18-Windows-x64.zip path/to/opus-en-ko new-r19.zip`을 실행합니다. 두 번째 인자는 r19 ZIP의 `translation-local/models/opus-en-ko` 폴더입니다. 스크립트는 원본 r18 ZIP과 r19 모델 5개 파일의 SHA-256을 검사합니다. 일반 모델 설치 스크립트는 원래 OPUS 모델을 받으므로 r19 추가 학습 가중치가 필요한 경우 릴리스에 포함된 모델을 사용하세요.
+포터블을 다시 조립하려면 Python 3.11 이상과 Windows .NET Framework 컴파일러가 필요합니다. 공식 r19 ZIP과 r20의 `translation-local/models/opus-en-ko/r20-medical.pdelta`를 준비해 `python windows/build_portable.py Paperdeck-r19-Windows-x64.zip r20-medical.pdelta full.zip update.zip`을 실행합니다. 모델 설치 스크립트가 받는 원래 OPUS 모델에는 이 변경 파일을 적용할 수 없습니다.
 
-문제를 제보할 때는 [Issues](https://github.com/youcanfix0728/paperdeck-offline/issues)에 r19, PDF 쪽 번호, 용어 설정, 기대한 결과와 실제 화면을 적어주세요. 공개 논문은 DOI나 출판사 링크를 남길 수 있습니다.
+문제를 제보할 때는 [Issues](https://github.com/youcanfix0728/paperdeck-offline/issues)에 r20, 선택한 모델, PDF 쪽 번호, 용어 설정, 기대한 결과와 실제 화면을 적어주세요. 공개 논문은 DOI나 출판사 링크를 남길 수 있습니다.
 
 Paperdeck 소스는 MIT로 공개합니다. 모델·런타임·폰트의 라이선스와 출처는 [제3자 고지](windows/ThirdParty.md)를 참고하세요.

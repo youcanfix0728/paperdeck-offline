@@ -76,7 +76,7 @@ function rejoinScriptRows(lines, protectedLines) {
       const mathBase = /^[\u{1d400}-\u{1d7ff}]$/u.test(base.text);
       const edge = base.x + base.width;
       const available = line => line !== row && !claimed.has(line.id) && !rows.has(line.id) && !extras.includes(line);
-      const script = byX.find(line => available(line) &&
+      const script = byX.find(line => available(line) && !/^PXM\d{4}$/.test(line.text) &&
         (protectedLines.get(line.id) === 'equation' || !protectedLines.has(line.id)) &&
         line.x >= edge - row.height * .17 && line.x <= edge + row.height * .18 && line.height <= row.height * .81 &&
         line.baseline - row.baseline >= row.height * (mathBase ? .13 : .18) && line.baseline - row.baseline <= row.height * .49 &&
@@ -165,7 +165,10 @@ export function inlinePieceTokens(pieces, baseline, height) {
         continue;
       }
     }
-    tokens.push({ x: piece.x, inline: touchesLatinLigature(previous, piece),
+    const decimal = previous && /\d\.$/.test(previous.text) && /^\d+[),]/.test(piece.text) &&
+      !previous.trailingSpace && !piece.leadingSpace && Math.abs(previous.y - piece.y) < height * .08 &&
+      Math.abs(piece.x - previous.x - previous.width) < height * .10;
+    tokens.push({ x: piece.x, inline: decimal || touchesLatinLigature(previous, piece),
       text: /^[A-Za-zσ]$/u.test(piece.text.normalize('NFKC')) ? piece.text.normalize('NFKC') : piece.text });
   }
   return tokens;

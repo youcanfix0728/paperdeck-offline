@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f4f6f4">
-  <title>Paperdeck · 논문 번역</title>
+  <title>Paperdeck r20 · 영한 논문 번역</title>
   <link rel="stylesheet" href="./translation.css">
   <link rel="stylesheet" href="./style.css">
 </head>
@@ -12,12 +12,12 @@
   <section id="launchHelp" style="max-width:36rem;margin:10vh auto;padding:24px;font-family:system-ui,sans-serif;line-height:1.6">
     <h1>Paperdeck 리더 열기</h1>
     <p>Windows 시작 메뉴에서 <strong>Paperdeck</strong>을 실행하세요. 앱이 이미 실행 중이면 아래 링크에서 PDF를 열 수 있습니다.</p>
-    <a href="http://localhost:4173/">이 PC의 Paperdeck 열기</a>
+    <a href="http://localhost:42720/">이 PC의 Paperdeck 열기</a>
   </section>
   <div class="app" hidden>
     <header class="topbar">
       <button class="brand" id="homeButton" aria-label="Paperdeck 홈">
-        <span class="brand-symbol" aria-hidden="true"><i></i></span><span>Paperdeck</span>
+        <span class="brand-symbol" aria-hidden="true"><i></i></span><span>Paperdeck r20</span>
       </button>
       <div class="file-name" id="fileName" hidden></div>
       <div class="top-actions">
@@ -142,6 +142,11 @@
     <form class="dialog-card" id="translationSettingsForm">
       <h2 id="translationSettingsTitle">번역 설정</h2>
       <p id="translationPairInfo"></p>
+      <div id="editionSection" hidden>
+        <label for="translationEdition">오프라인 번역 모델</label>
+        <select id="translationEdition"></select>
+        <p id="editionHint"></p>
+      </div>
       <label class="term-switch" id="keepEnglishTermsOption"><input type="checkbox" id="keepEnglishTerms"> 주요 용어는 영어로 유지</label>
       <div id="paperTermOptions" hidden>
         <label for="paperTerms">이 논문의 영어 용어</label>

@@ -8,6 +8,24 @@ from translate import model_input, timing_list, quantities, preserves_dose_subje
 
 
 class QualityGuardTests(unittest.TestCase):
+    def test_korean_trial_group_counts_and_particles(self):
+        from translate import number_tokens
+        for source, target in [('both groups', '두 군에서'), ('two groups', '양 군은'),
+                               ('three treatment groups', '세 치료군의'), ('four groups', '네 군 간'),
+                               ('two independent groups', '두 개의 독립군')]:
+            self.assertEqual(number_tokens(source), number_tokens(target))
+        self.assertNotEqual(number_tokens('three groups'), number_tokens('두 군에서'))
+        for text in ('두 군데', '한 군집', '측정한 군의', '양성군에서'):
+            self.assertEqual(number_tokens(text), number_tokens(''))
+        self.assertIsNone(rejection_reason('The values were measured in both groups.', '두 군에서 값을 측정하였다.'))
+        self.assertEqual(rejection_reason('The values were measured in both groups.', '세 군에서 값을 측정하였다.'), 'number_changed')
+
+    def test_outcome_order_accepts_adjectives_and_detects_swaps(self):
+        text = 'The scores were obtained as secondary outcomes.'
+        for order in ['이차', '이차적', '이차적인']:
+            self.assertIsNone(rejection_reason(text, '점수는 ' + order + ' 결과로 얻어졌다.'))
+        self.assertEqual(rejection_reason(text, '점수는 일차적 결과로 얻어졌다.'), 'number_changed')
+
     def test_parallel_percentages_exclude_model_ids_and_detect_swaps(self):
         source = 'The rates were 65.2% for ABC 4 and 72.5% for ABC 8.'
         good = '비율은 ABC 4의 경우 65.2%, ABC 8의 경우 72.5%였다.'

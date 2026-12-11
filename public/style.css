@@ -219,3 +219,7 @@ dialog::backdrop { background: #132d2270; }
 @media (max-width: 520px) {
   .translation-controls { width: 100%; flex-wrap: wrap; justify-content: flex-end; }
 }
+
+#translationEdition { display:block; width:100%; margin:7px 0; border:1px solid #a2bcb2; padding:10px 12px; font:inherit; border-radius:8px; background:white; color:#174c3a; }
+#editionSection { margin-bottom:18px; }
+#editionHint { font-size:13px; line-height:1.5; }

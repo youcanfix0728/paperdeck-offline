@@ -46,7 +46,23 @@ const modelStats = [...modelFiles, ...vocabularies].map(file => {
   const info = statSync(file, { throwIfNoEntry: false });
   return info && { size: info.size, modified: info.mtimeMs };
 });
-const profileKey = createHash('sha256').update(JSON.stringify([activePair, pair, modelDirectory, modelStats])).digest('hex').slice(0, 16);
+const baseRevision = createHash('sha256').update(JSON.stringify([activePair, pair, modelDirectory, modelStats])).digest('hex').slice(0, 16);
+const packPath = path.join(modelDirectory, 'r20-medical.pdelta');
+const packHash = '6a10053cb68983cbc533cc63cf09a6978bc5266ee1efa1b7f05517e6f3c88bf5';
+const editions = [{ id: 'base', label: 'r19 기본', revision: baseRevision }];
+const checkPack = activePair === 'en-ko' && !process.env.PAPERDECK_QA_TRANSLATION_SCRIPT;
+let packWarning = '';
+if (checkPack) {
+  try {
+    if (statSync(packPath).size !== 6714298 || createHash('sha256').update(readFileSync(packPath)).digest('hex') !== packHash)
+      throw new Error('Invalid Medical pack');
+    editions.unshift({ id: 'medical', label: 'r20 Medical · 의약학', revision: baseRevision + '-medical-' + packHash.slice(0, 16) });
+  } catch {
+    packWarning = 'Medical 파일이 없거나 손상되어 기본 모델만 사용할 수 있습니다. 공식 ZIP을 다시 풀어 주세요.';
+  }
+}
+const profileKey = editions[0].revision;
+const editionFor = (revision = profileKey) => editions.find(item => item.revision === revision);
 const localTranslationReady = () => existsSync(localPython) &&
   modelFiles.every(file => statSync(file, { throwIfNoEntry: false })?.isFile()) &&
   (existsSync(vocabularies[0]) || vocabularies.slice(1).every(existsSync));
@@ -95,7 +111,7 @@ app.post('/api/export/pdf', (req, res, next) => {
   const length = Number(req.get('Content-Length'));
   if (!Number.isInteger(length) || length < 1 || length > 50 * 1024 * 1024) return res.sendStatus(413);
   if (exporting) return res.status(409).json({ error: '다른 번역 PDF를 만드는 중입니다.' });
-  if (req.get('X-Paperdeck-Model') && req.get('X-Paperdeck-Model') !== profileKey) {
+  if (req.get('X-Paperdeck-Model') && !editionFor(req.get('X-Paperdeck-Model'))) {
     return res.status(409).json({ error: '로컬 번역 모델이 바뀌었습니다. 다시 시도해 주세요.' });
   }
   next();
@@ -120,7 +136,8 @@ app.post('/api/export/pdf', (req, res, next) => {
     const { data, stats } = await exportTranslatedPdf(req.body, {
       start: Number(start || 1), end: end === undefined ? undefined : Number(end), target: pair.target,
       keepTerms: pair.validation === 'korean' && terms !== 'none',
-      detectLayout, translate: translateLocally, signal,
+      detectLayout, signal,
+      translate: (blocks, abort) => translateLocally(blocks, abort, editionFor(req.get('X-Paperdeck-Model')).id),
     });
     signal.throwIfAborted();
     res.set('X-Paperdeck-Metrics', JSON.stringify(stats));
@@ -283,6 +300,7 @@ const safeBlocks = (value, { maxBlocks = 100, maxChars = 48000 } = {}) => {
 
 app.get('/api/health', (_req, res) => {
   res.json({ version, launcherHandoff: true, configured: Boolean(llm), localTranslation: localTranslationReady(),
+    translationEditions: checkPack ? editions : [], packWarning,
     translationPair: { id: activePair, source: pair.source, target: pair.target, glossary: pair.validation === 'korean', revision: profileKey },
     localLayout: localLayoutReady() ? 'pp-doclayout-v4' : null, provider, model });
 });
@@ -338,7 +356,8 @@ app.get('/api/mesh', async (req, res) => {
 });
 
 app.post('/api/translate/local', async (req, res) => {
-  if (req.body?.modelRevision !== undefined && req.body.modelRevision !== profileKey) {
+  const edition = editionFor(req.body?.modelRevision);
+  if (!edition) {
     return res.status(409).json({ error: '로컬 번역 모델이 바뀌었습니다. Paperdeck을 새로고침하세요.' });
   }
   const blocks = req.body?.blocks;
@@ -382,9 +401,9 @@ app.post('/api/translate/local', async (req, res) => {
     const payload = terminology || keepTerms?.length || includeDrafts
       ? { blocks: input, keepTerms: keepTerms || [], terminology, includeDrafts,
         retryDrafts: includeDrafts && req.body.retryDrafts === true } : input;
-    const result = await translateLocally(payload, controller.signal);
+    const result = await translateLocally(payload, controller.signal, edition.id);
     controller.signal.throwIfAborted();
-    if (!res.destroyed) res.json(result);
+    if (!res.destroyed) res.set('X-Paperdeck-Model', edition.revision).json(result);
   } catch (error) {
     if (res.destroyed) return;
     if (controller.signal.aborted) return res.status(504).json({ error: '로컬 번역 시간이 초과됐습니다.' });

@@ -6,7 +6,7 @@ const figureLabel = /^(?:fig\.\s*|f\s*i\s*g\s*u\s*r\s*e\s+)s?\d+[a-z]?(?:\s*$|[.
 const inlineFigureOrTableReference = /^(?:fig\.\s*|(?:figure|table)\s+)(?:s?\d+\s*[a-z]?|[ivxlcdm]+)\s*[\])]/i;
 const figureNumberOnly = /^(?:fig\.\s*|f\s*i\s*g\s*u\s*r\s*e\s+)s?\d+[a-z]?\s*[.:]?$/i;
 const tabularDates = /^(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\s+(?:19|20)\d{2}\s*)+$/;
-const tableLabel = /^table\s+(?:\d+|[ivxlcdm]+)(?:\s*$|[.:]|\s+(?!shows?\b|presents?\b|reports?\b|compares?\b|lists?\b|summari[sz]es?\b|demonstrates?\b))/i;
+const tableLabel = /^table\s+(?:\d+|[ivxlcdm]+)(?:\s*$|[.:]|\s+(?!(?:is|are|was|were|has|have|can|may|shows?|presents?|reports?|compares?|lists?|summari[sz]es?|demonstrates?)\b))/i;
 const noteLabel = /^(?:abbreviations\s*:|electronic supplementary material|article, publication date|address correspondence|corresponding author|original em italiano\b|traduzido para o portugu[eê]s\b|copyright\b|an erratum has been published|printed in\b)/i;
 const publicationDate = /^(?:received|revised|accepted|published)(?:\s+(?:online|on|in))*\s*(?::|(?=\d|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z.]*\b))/i;
 const abstractLabel = /^(?:\d+(?:\.\d+)*[.)|]\s*)?a\s*b\s*s\s*t\s*r\s*a\s*c\s*t\b\s*[:.]?\s*/i;
@@ -997,6 +997,23 @@ export function layoutForTranslation(page, viewport, content, operators, pdfjs, 
   art.images = art.images.filter(box => !backdrops.has(box));
   art.regions = art.regions.filter(box => !backdrops.has(box));
   const protectedLines = protectedText(lines, canonical.width, canonical.height, page.pageNumber, art, modelOwners, visualOwners);
+  // A wrapped final percentage belongs to its labelled list, not to an
+  // independent display equation. Require the same column and line spacing.
+  for (const line of lines) {
+    if (protectedLines.get(line.id) !== 'equation') continue;
+    const percentage = /^[+−-]?\d+(?:\.\d+)?\s*%[.]?$/.test(line.text);
+    const pValue = /^[pP]\s*(?:=\s*)?[<>=≤≥]\s*\d*\.?\d+\s*\)\s*(?:\([^()]{1,32}\))?\.?$/.test(line.text);
+    if (!percentage && !pValue) continue;
+    const prev = lines.filter(p => !protectedLines.has(p.id) && Math.abs(p.x - line.x) < .55 * line.height &&
+      Math.abs(p.height - line.height) < .15 * line.height && line.y - p.y > .75 * line.height &&
+      line.y - p.y < 1.75 * line.height && (percentage ?
+        /[A-Z]{2,}\s*[:=]\s*[−+-]?\d.*%.*[A-Z]{2,}\s*[:=]\s*$/.test(p.text) :
+        /[a-z]{3,}.*\(\s*[rRρ][²2]?\s*=\s*[−+-]?\d*\.\d+\s*,\s*$/.test(p.text)));
+    if (prev.length === 1) {
+      line.continuesStatistic = prev[0].id;
+      protectedLines.delete(line.id);
+    }
+  }
   const earlyPage = page.pageNumber <= 3;
   if (earlyPage) protectFrontMatter(lines, protectedLines, canonical.width, canonical.height, page.pageNumber);
   const hasAbstract = earlyPage && lines.some(line => abstractLabel.test(line.text) &&

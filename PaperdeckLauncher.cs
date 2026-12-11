@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 internal static class PaperdeckLauncher
 {
-    private static int Port = 4173;
+    private static int Port = 42720;
     private static string Address { get { return "http://localhost:" + Port + "/"; } }
     private static string LocalAddress { get { return "http://127.0.0.1:" + Port + "/"; } }
 
@@ -135,16 +135,16 @@ internal static class PaperdeckLauncher
             // Do not stop an older reader or send the new document to that instance.
             if (status != ServerStatus.Ready)
             {
-                Port = 42719;
+                Port = 42721;
                 var alternate = CheckServer(expectedVersion);
                 if (alternate == ServerStatus.Ready || status != ServerStatus.Offline) status = alternate;
-                else Port = 4173;
+                else Port = 42720;
             }
             if (checkOnly) return File.Exists(script) && node != null && status == ServerStatus.Ready ? 0 : 1;
             if (status == ServerStatus.OtherVersion)
                 throw new IOException("이전 Paperdeck 서버를 종료한 뒤 새 버전을 실행하세요.");
             if (status == ServerStatus.PortInUse)
-                throw new IOException("다른 프로그램이 Paperdeck의 4173, 42719 포트를 사용 중입니다.");
+                throw new IOException("다른 프로그램이 Paperdeck의 42720, 42721 포트를 사용 중입니다.");
             if (status == ServerStatus.Offline)
             {
                 if (!File.Exists(script)) throw new IOException("Paperdeck 설치 파일을 다시 실행하세요.");
@@ -152,6 +152,8 @@ internal static class PaperdeckLauncher
                 var start = new ProcessStartInfo(node, "\"" + script + "\"");
                 start.WorkingDirectory = root;
                 start.EnvironmentVariables["PORT"] = Port.ToString();
+                start.EnvironmentVariables.Remove("PAPERDECK_MODEL_CONFIG");
+                start.EnvironmentVariables["PAPERDECK_TRANSLATION_PAIR"] = "en-ko";
                 start.UseShellExecute = false;
                 start.CreateNoWindow = true;
                 using (Process child = Process.Start(start))

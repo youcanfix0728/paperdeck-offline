@@ -1,7 +1,7 @@
 {
   "name": "paperdeck-local",
   "private": true,
-  "version": "1.0.0-rc.19",
+  "version": "1.0.0-rc.20-medical.2",
   "type": "module",
   "scripts": {
     "start": "node launcher.mjs",

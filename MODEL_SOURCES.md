@@ -354,3 +354,8 @@ The identifiers below refer to source publications or public records. Rights not
 - published_supplement · https://doi.org/10.3345/kjp.2007.50.3.284 · CC BY-NC (research use)
 - published_supplement · https://synapse.koreamed.org/upload/synapsedata/pdfdata/1003trd/trd-36-52.pdf · CC BY-NC (research use)
 - published_supplement · https://www.tcpharm.org/pdf/10.12793/jkscpt.2000.8.2.232 · CC BY-NC (research use)
+
+
+## r20 Medical · additional fine-tuning
+
+한국지능정보사회진흥원의 인공지능 학습용 데이터 구축 사업으로 구축된 AI Hub([aihub.or.kr](https://aihub.or.kr))의 [AI 허브 데이터 활용을 위한 기계 번역앱 구축과 번역기 평가 및 신규 말뭉치 구축](https://aihub.or.kr/aihubdata/data/view.do?dataSetSn=71593) 데이터를 활용했습니다. 한국어 원문과 최종 영어 번역을 선별하여 영한 방향으로 학습했습니다. 데이터 파일과 대응문은 배포하지 않습니다.

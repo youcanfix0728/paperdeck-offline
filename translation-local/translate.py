@@ -28,7 +28,7 @@ KOREAN = PROFILE['validation'] == 'korean'
 SENTENCE_END = re.compile(
     r'(?P<ending>[.!?](?:\[\d+(?:\s*[,–−-]\s*\d+)*\])*'
     r'(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\s+\d{1,3}(?:,\d{1,3})+)?)'
-    r'\s+(?=(?:\[\d+[a-z]?(?:\s*[,;–-]\s*\d+[a-z]?)*\]\s*)*(?:[A-ZÀ-ÖØ-Þ]|[a-z]{1,3}[A-Z]{2,}|\d[\d,.]*\s+[a-zA-Z]{2,}))'
+    r'\s+(?=(?:\[\d+[a-z]?(?:\s*[,;–-]\s*\d+[a-z]?)*\]\s*)*(?:[A-ZÀ-ÖØ-Þ]|[a-z]{1,3}[A-Z]{2,}|\d{1,3}[A-Z]{2,}\b|\d[\d,.]*\s+[a-zA-Z]{2,}))'
 )
 ABBREVIATION = re.compile(r'\b(?:[A-Z]|al|e\.g|i\.e|Fig|Eq|Dr|Ref|No|Inc|Jr|et al|vs)\.$')
 DEFINITION_BOUNDARY = re.compile(
@@ -104,8 +104,15 @@ def written_durations(text):
         lambda m: f'{COUNT_WORDS[m[1].lower()]} {CLOCK_UNITS[m[2].lower().rstrip("s")]}', text)
 
 
+# An isolated sentence can lose the trial context supplied by adjacent prose.
+# Require evidence beyond "both arms", which is also common in anatomy.
+ARM_EXPOSURE = re.compile(
+    r'\b(?:pharmacokinetic\w*|exposures?|doses?|dosing|bioavailability|half[- ]life|'
+    r'plasma concentrations?|AUC|matrices|trough|[0-9.]+\s*(?:mg|µg|μg|mcg|ng/mL))\b', re.I)
+
+
 def study_arm_names(text, source):
-    if not STUDY_FRAME.search(source):
+    if not (STUDY_FRAME.search(source) or ARM_EXPOSURE.search(source)):
         return text
 
     def group(match):
@@ -128,7 +135,12 @@ COUNT_WORDS.update(both=2, single=1, first=1, second=2, third=3)
 REPLICATES = {'triplicate': 3, 'sextuplicate': 6}
 REPLICATE_PHRASE = re.compile(r'\bin (triplicate|sextuplicate)\b', re.I)
 OUTCOME_ORDER = re.compile(r'\b(primary(?:\s+and\s+secondary)?|secondary)(?=\s+(?:outcomes?|endpoints?)\b)', re.I)
-KOREAN_OUTCOME_ORDER = re.compile(r'(?<![가-힣])(일\s*차(?:\s*및\s*이\s*차)?|이\s*차|주요)\s*(?=(?:평가\s*)?(?:결과|종점|변수))')
+KOREAN_OUTCOME_ORDER = re.compile(r'(?<![가-힣])(일\s*차(?:\s*및\s*이\s*차)?|이\s*차|주요)(?:적(?:인)?)?\s*(?=(?:평가\s*)?(?:결과|종점|변수))')
+TRIAL_GROUP_COUNT = re.compile(
+    rf'\b({"|".join(COUNT_WORDS)})\s+(?=(?:independent|study|treatment|experimental|control|comparison)\s+groups?\b)', re.I)
+KOREAN_TRIAL_COUNT = re.compile(
+    r'(?<![가-힣])([한두세네양])\s*(?=(?:독립|연구|치료|실험|대조|비교|중재|투여)?군'
+    r'(?:(?:에서|으로|간|에|의|을|이|은|과|도|별|만|모두)(?:도|는|의|만|에서)?)?(?![가-힣]))')
 PREVENTION_LEVEL = re.compile(r'\b(primary|secondary|tertiary)(?=\s+(?:disease\s+)?prevention\b)', re.I)
 KOREAN_PREVENTION_LEVEL = re.compile(r'(?<![가-힣0-9])([123일이삼])\s*차\s*(?=예방)')
 PRIMARY_CARE_LEVEL = re.compile(r'\bprimary(?=\s+(?:health(?:\s+care)?|care)\s+(?:cent(?:er|re)s?|clinics?|facilit(?:y|ies))\b)', re.I)
@@ -257,12 +269,34 @@ GLOSSARY_TERMS = {
 }
 
 
+# "C." in a panel range ends a sentence. An author's initial generally doesn't.
+LABEL_END = re.compile(
+    r'\b(?:fig(?:ure)?s?|tables?|panels?|groups?|arms?|appendi(?:x|ces)|supplements?|'
+    r'parts?|cohorts?|sections?|eq(?:uation)?s?)\.?\s+(?:S?\d+\s*)?[A-Z]'
+    r'(?:\s*(?:[-–—−,]|and|to)\s*(?:S?\d+\s*)?[A-Z])*\.$', re.I)
+PROSE_RESTART = re.compile(
+    r'(?:Although|However|Meanwhile|Moreover|Nevertheless|Consequently|Therefore|'
+    r'Furthermore|Additionally|Conversely|In contrast|In addition|These|Those|This|We)\b')
+
+
+def sentence_break(piece, following):
+    if LIST_MARKER.fullmatch(piece):
+        return False
+    if not ABBREVIATION.search(piece):
+        return True
+    if LABEL_END.search(piece):
+        return True
+    # Keep "A. Smith", "Fig. 2", "e.g. Plasma" and list markers intact.
+    return bool(re.search(r'(?:\b[A-Z]|\bet al|\bInc|\bJr)\.$', piece)
+                and len(piece.split()) >= 4 and PROSE_RESTART.match(following))
+
+
 def sentences(text):
     start = 0
     parts = []
     for match in SENTENCE_END.finditer(text):
         piece = text[start:match.end('ending')]
-        if not ABBREVIATION.search(piece) and not LIST_MARKER.fullmatch(piece):
+        if sentence_break(piece, text[match.end():]):
             parts.append(piece)
             start = match.end()
     return [clause for part in (*parts, text[start:]) for clause in DEFINITION_BOUNDARY.split(part)]
@@ -474,6 +508,8 @@ def quantities(text):
     # In "84% for model 1 and 87%" the label ends the first observation.
     # Keep an explicit separator so the list expander cannot infer a unit for its ID.
     text = LABELED_RATE.sub(r'\1% ; ', text)
+    # A suspended hyphen shares the final time unit (e.g. 6- and 12-hour).
+    text = re.sub(r'(?<=\d)[-‐‑](?=\s+(?:and|or)\s+\d+(?:\.\d+)?[-‐‑ ](?:hours?|minutes?|seconds?)\b)', '', text, flags=re.I)
     text = ATTRIBUTIVE_TIME.sub(' ', REFERENCE_LABEL.sub(' ', IDENTIFIER.sub(' ', written_durations(text))))
     text = KOREAN_TIME.sub(lambda match: ' h' if (match[1] or match[2]) == '시간' else ' min', text)
     scientific = Counter()
@@ -528,7 +564,11 @@ def token_counts(text):
 
 def number_tokens(text):
     text = normalized_pdf_words(written_durations(text))
+    text = re.sub(r'\b(?:equal to|equals?|is|are)\s+zero\b', ' 0 ', text, flags=re.I)
+    text = re.sub(r'(?<=\bt)1⁄2', '½', text)
     text = WRITTEN_CALENDAR_DURATION.sub(lambda m: f'{COUNT_WORDS[m[1].lower()]} {m[2]}', text)
+    if STUDY_ARM.search(text) and (STUDY_FRAME.search(text) or ARM_EXPOSURE.search(text)):
+        text = study_arm_names(text, text)
     if STUDY_FRAME.search(text):
         text = NUMBERED_ARM.sub(lambda m: f' {COUNT_WORDS.get(m[1].lower(), m[1])} ', text)
     text = FIGURE_PANEL.sub(r' \1 \2 ', text)
@@ -563,7 +603,9 @@ def number_tokens(text):
     text = re.sub(r'(?<![가-힣])다섯(?=\s*(?:개|가지|명|회|건))', ' 5 ', text)
     text = RESEARCH_COUNT.sub(lambda match: str(COUNT_WORDS[match[1].lower()]) + ' ', text)
     text = COORDINATED_COUNT.sub(lambda match: str(COUNT_WORDS[match[1].lower()]) + ' ', text)
+    text = TRIAL_GROUP_COUNT.sub(lambda match: str(COUNT_WORDS[match[1].lower()]) + ' ', text)
     text = WRITTEN_COUNT.sub(lambda match: str(COUNT_WORDS[match[1].lower()]) + ' ', text)
+    text = KOREAN_TRIAL_COUNT.sub(lambda m: str(2 if m[1] == '양' else '한두세네'.index(m[1]) + 1) + ' ', text)
     text = KOREAN_LAYOUT_COUNT.sub(lambda match: f' {"한두세네".index(match[1] or match[2]) + 1} '
                                    if match[2] != '단일' else ' 1 ', text)
     text = WRITTEN_KOREAN_COUNT.sub(lambda match: str('한두세네'.index(match[1]) + 1), text)
@@ -734,10 +776,97 @@ def figure_panels(text):
     return panels
 
 
+# Treat dense "group — metric: value, metric: value; ..." runs as data.
+# The prose before the colon must receive a separate translation. No narrative
+# words, unparsed chunks or approximate numeric substitutions may be dropped.
+STAT_LABEL = r'[A-Z][A-Z0-9_/-]{0,13}'
+STAT_PAIR = rf'{STAT_LABEL}\s*[:=]\s*[+−-]?\d+(?:\.\d+)?\s*(?:%|[µμmkn]?g(?:/[mLd]+)?|mL|h)?'
+STAT_ROW = re.compile(rf'(?:{STAT_LABEL}\s*[-–—:]\s*)?{STAT_PAIR}(?:\s*,\s*{STAT_PAIR})*')
+# Check the relationship too. A multiset of numbers cannot distinguish two
+# groups whose estimates have simply traded places.
+INDEXED_VALUE = re.compile(
+    r'(?<![\d.])([−+-]?\d+(?:\.\d+)?)\s*(?:-?fold|배)?\s*\(\s*'
+    r'([A-Za-z][A-Za-z0-9]*_\{[A-Za-z0-9/-]+\})\s*\)', re.I)
+LABELED_VALUE = re.compile(
+    rf'(?<![A-Za-z0-9])({STAT_LABEL})\s*[:=]\s*([+−-]?\s*\d+(?:\.\d+)?)\s*(%|[µμmkn]?g(?:/[mLd]+)?|mL|h)?(?![A-Za-z\d.])')
+
+
+def changed_bindings(source, translation):
+    for pattern in (INDEXED_VALUE, LABELED_VALUE):
+        groups = pattern.findall(source)
+        if len(groups) < 2:
+            continue
+        def keys(rows):
+            return Counter(tuple(re.sub(r'\s+', '', s).replace('−', '-') for s in row) for row in rows)
+        if keys(groups) - keys(pattern.findall(translation)):
+            return True
+    return False
+
+
+CORRELATION_TAIL = re.compile(
+    r'(.+?)\s+(\(\s*[rRρ][²2]?\s*=\s*[+−-]?\d*\.\d+,\s*[pP]\s*(?:=\s*)?[=<>≤≥]\s*\d*\.?\d+\s*\)'
+    r'(?:\s*\(\s*(?:S?\d+[A-Z]?\s+)?Fig(?:ure)?\.?\s*(?:S?\d+[a-z]?)?\s*\))?[.]?)')
+
+
+def statistical_tail(text):
+    intro, sep, tail = text.partition(':')
+    if not sep or len(re.findall(r'\b[a-z]{3,}\b', intro, re.I)) < 4:
+        return None
+    rows = tail.strip().removesuffix('.').split(';')
+    if len(rows) < 2 or not all(STAT_ROW.fullmatch(row.strip()) for row in rows):
+        return None
+    return intro.strip(), tail.strip()
+
+
+def signed_percentages(source, text):
+    # Repair a missing minus only for a unique, unchanged percentage. Never
+    # infer a sign from position, a range, or repeated absolute magnitudes.
+    pattern = r'(?<![\d.])(\d+(?:\.\d+)?)\s*%'
+    if not re.search(r'[−-]\s*\d', source):
+        return text
+    before, after = (Counter(re.findall(pattern, s)) for s in (source, text))
+    for m in re.finditer(r'(?<![\w.])(?:−|-)\s*(\d+(?:\.\d+)?)\s*%', source):
+        value = m[1]
+        if before[value] != 1 or after[value] != 1 or re.search(r'\d\s*$', source[:m.start()]):
+            continue
+        target = re.search(r'(?<![\w.])(?:⁇\s*)?'+re.escape(value)+r'\s*%', text)
+        if target and not re.search(r'[\d+−–~-]\s*$', text[:target.start()]):
+            text = text[:target.start()] + '−' + target[0].lstrip('⁇ ') + text[target.end():]
+    return text
+
+
+def coverage_gap(source, translation):
+    # Conservative independent backstop for candidates containing just a
+    # numeric list or a tiny translated fragment. Count words, not token IDs.
+    words = re.findall(r'\b[a-z]{3,}\b', source)
+    if len(words) < 7:
+        return False
+    hangul = len(re.findall('[가-힣]', translation))
+    if hangul < min(12, len(words)) and hangul < len(words) * .7:
+        return True
+    # Used also for external candidates, which may span intact source sentences.
+    clauses = [s for s in sentences(source) if len(re.findall(r'\b[a-z]{2,}\b', s)) >= 5]
+    if len(clauses) > 1:
+        endings = re.findall(r'[가-힣][.!?](?=\s|$)', translation)
+        return len(endings) < len(clauses) and hangul < len(words) * 1.7
+    return False
+
+
 def rejection_reason(source, translation, keep_context=False, keep_terms=None):
     alphabet = '[가-힣]' if KOREAN else '[A-Za-zÀ-ÖØ-öø-ÿ]'
     if not re.search(alphabet, translation) or '⁇' in translation or '\ufffd' in translation:
         return 'invalid_translation'
+    if KOREAN and changed_bindings(source, translation):
+        return 'scientific_binding_changed'
+    if KOREAN and re.search(r'\b(?:advantage|superiority)\b', source, re.I) and not re.search(
+            r'유리|유익|이점|우세|우위|우월|우수|장점|더\s*나|혜택|강점|유효성|advantage|superiority', translation, re.I):
+        return 'incomplete_prose'
+    if KOREAN and coverage_gap(source, translation) and not (keep_terms and (
+            keep_terms.targets(source) if isinstance(keep_terms, Terminology) else keep_terms.findall(source))):
+        return 'incomplete_prose'
+    if KOREAN and (series := statistical_tail(source)):
+        if not translation.rstrip().endswith(series[1]):
+            return 'scientific_binding_changed'
     if KOREAN and measurement_anchors.physical_mismatch(source, translation):
         return 'quantity_or_unit_changed'
     if KOREAN and measurement_anchors.broken_notation(source,translation,keep_terms):
@@ -1004,7 +1133,38 @@ SCIENTIFIC_TERM_CORRECTIONS = (
 )
 
 
+def normalize_restored_indices(source, text):
+    # SentencePiece sometimes spaces the braces out. Only restore notation
+    # present verbatim in the source, never invent a missing index.
+    if '_{' in source:
+        def fix_index(m):
+            clean = m[1] + '_{' + re.sub(r'\s+', '', m[2]) + '}'
+            return clean if clean in source else m[0]
+        text = re.sub(r'([A-Za-z][A-Za-z0-9]{0,15})\s*_\s*\{\s*([A-Za-z0-9_,·/ -]+)\s*\}', fix_index, text)
+    return text
+
+
 def normalize_paper_terms(source, text):
+    text = signed_percentages(source, text)
+    if '½' in source:
+        text = re.sub(r'(?<=\bt)1⁄2', '½', text)
+    if re.search(r'\bconcentration[- ]dependen(?:ce|cy)\b', source, re.I):
+        text = re.sub(r'(?:집중|농축)\s*의존성', '농도 의존성', text)
+    if re.search(r'\b(?:limits? of agreement)\b', source, re.I):
+        text = re.sub(r'합의(?:의)?\s*(?:범위|한계)', '일치 한계', text)
+    if re.search(r'\bnumerical solutions?\b', source, re.I):
+        text = re.sub(r'(?:수치|숫자)\s*(?:용액|솔루션)', '수치해', text)
+    if re.search(r'\b(?:weight at baseline|baseline (?:body )?weight)\b', source, re.I) and not re.search(r'weight(?:ed|ing)|weights\b', source, re.I):
+        text = re.sub(r'(?:기준선|기저|베이스라인)(?:의|에서의)?\s*가중치', '기저 체중', text)
+    # Preserve statistical precision as distinct from accuracy when there is
+    # only one such contrast. Do not relabel a true accuracy estimate.
+    if not re.search(r'\baccura(?:te|cy|tely)\b', source, re.I):
+        if re.search(r'\bbias and precision\b', source, re.I):
+            text = re.sub(r'((?:편향|비뚤림|편의|편견)(?:과| 및)\s*)정확[성도]', r'\1정밀도', text)
+        if re.search(r'\bmost precise\b', source, re.I):
+            text = re.sub(r'가장\s*정확한', '가장 정밀한', text)
+    if re.search(r'\bminimum effective concentration\b', source, re.I):
+        text = re.sub(r'(?<!최소 )(?<!최소)유효\s*농도(?=\s*\(MEC\))', '최소 유효농도', text)
     for original, mistranslated, corrected in SCIENTIFIC_TERM_CORRECTIONS:
         if re.search(original, source, re.I):
             text = re.sub(mistranslated, corrected, text)
@@ -1314,7 +1474,14 @@ def model():
     source = sentencepiece.SentencePieceProcessor(model_proto=(MODEL / PROFILE['sourceTokenizer']).read_bytes())
     target = sentencepiece.SentencePieceProcessor(model_proto=(MODEL / PROFILE['targetTokenizer']).read_bytes())
     threads = max(1, min(8, (os.cpu_count() or 2) - 2))
-    engine = ctranslate2.Translator(str(MODEL), device='cpu', compute_type='int8', intra_threads=threads)
+    options = dict(device='cpu', compute_type='int8', intra_threads=threads)
+    if os.environ.get('PAPERDECK_WORKER_EDITION') == 'medical':
+        from model_delta import translator
+        engine = translator(MODEL, MODEL / 'r20-medical.pdelta',
+                            '37cd1284dd2462aaff8e3ac92dffbef45952f3e094493371370920db508e3e99',
+                            **options)
+    else:
+        engine = ctranslate2.Translator(str(MODEL), **options)
     return source, target, engine
 
 
@@ -1468,6 +1635,19 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
                     plain = re.sub(r'\bPXQ(?=\d{4}\b)', literal_marker, plain)
             if KOREAN:
                 plain = study_arm_names(plain, part)
+                # Keep the population adjunct beside its treatment, not beside
+                # the name of the last specimen or assay in the comparison.
+                patients = re.fullmatch(
+                    r'([^,;]+?\bcompared (?:with|to) [\w-]+) in those receiving ([A-Z][A-Z0-9-]{1,12})([,.;].*)',
+                    plain)
+                if patients and re.search(r'\b(?:exposure|concentrations?|levels?|AUC)\b', part, re.I):
+                    plain = 'In participants receiving ' + patients[2] + ', ' + patients[1] + patients[3]
+                plain = re.sub(r'\bin participants receiving ([A-Z][A-Z0-9-]+) versus ([A-Z][A-Z0-9-]+)(?=[,.])',
+                               r'in the \1 group than in the \2 group', plain) if re.search(
+                                   r'\b(?:higher|lower|greater|smaller)\b', plain) else plain
+                if ARM_EXPOSURE.search(part) and 'arms and matrices' in part.lower() and 'groups and matrices' in plain.lower():
+                    plain = re.sub(r'\bboth groups and matrices\b', 'both treatment groups and sample types', plain, flags=re.I)
+                plain = re.sub(r'\b(was|were) comparable (in|for|between|across)\b', r'\1 similar \2', plain, flags=re.I)
                 condition = INHIBITOR_CONDITIONS.search(part)
                 if condition and condition[0] in plain:
                     plain = plain.replace(condition[0], 'under VCT905', 1)
@@ -1534,6 +1714,8 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
                         continue
                 elif KOREAN:
                     text=measurement_anchors.localize_cohort(part,text,matcher)
+                if KOREAN and '_{' in part:
+                    text = normalize_restored_indices(part, text)
                 if prefix:
                     text = prefix[1] + text
                 display = f'{SECTION_NAMES[heading[1].lower()]}: {text}' if heading else text
@@ -1559,6 +1741,7 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
 
     parts = []
     ranges = []
+    series_by_index = {}
     titles = set()
     glossaries = {}
     effects = {}
@@ -1585,7 +1768,14 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
                 fixed[start] = prefix + SECTION_NAMES[heading[2].lower()]
                 parts.append(block['text'])
             else:
-                parts.extend(sentences(block['text']))
+                for sentence in sentences(block['text']):
+                    series = statistical_tail(sentence) if KOREAN and not spellings(sentence) else None
+                    corr = CORRELATION_TAIL.fullmatch(sentence) if KOREAN and not spellings(sentence) else None
+                    if series or corr:
+                        head, tail = series or corr.groups()
+                        series_by_index[len(parts)] = (sentence, (': ' if series else ' ') + tail)
+                        sentence = head + '.'
+                    parts.append(sentence)
         if definitions or effect:
             for index in range(start, len(parts)):
                 term = GLOSSARY_TERMS.get(parts[index].lower())
@@ -1846,6 +2036,18 @@ def translate(blocks, include_drafts=False, keep_terms=(), terminology=None, ret
                 results[i]=updated
                 if terms_satisfied(parts[i],updated):missing_terms.discard(i)
 
+    # Reassemble the immutable rows also on the warning path. No partial
+    # translation may lose the numeric suffix when the introduction fails.
+    for index, (whole, tail) in series_by_index.items():
+        head = parts[index]
+        parts[index] = whole
+        def with_rows(value):
+            return value.rstrip(' .:') + tail
+        if results[index]:
+            results[index] = with_rows(results[index])
+        elif head in best_effort:
+            rank, candidate, reason = best_effort[head]
+            best_effort[whole] = rank, with_rows(candidate), reason
     translations, partial, skipped, drafts = [], [], unreadable.copy(), []
     for block, bounds in zip(blocks, ranges, strict=True):
         if include_drafts:

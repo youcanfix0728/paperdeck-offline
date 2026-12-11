@@ -19,7 +19,19 @@ const spreadPreference = 'paperdeck-spread-enabled';
 const translationsKey = 'layoutTranslationsV20';
 const partialKey = 'layoutPartialV20';
 const historyKey = 'layoutPageResultsV1';
-const translationRevision = 19;
+const translationRevision = 20;
+const editionKey = 'paperdeck-local-edition';
+function selectedPair(connection, id = localStorage.getItem(editionKey)) {
+  const pair = connection?.translationPair || defaultPair;
+  const editions = connection?.translationEditions || [];
+  const edition = editions.find(item => item.id === id) || editions[0];
+  return edition ? { ...pair, edition, revision: edition.revision } : pair;
+}
+function displayEdition(pair) {
+  const label = pair.edition?.label;
+  $('welcomeLanguagePair').textContent = pairLabel(pair) + (label ? ' · ' + label : '');
+  $('translationSettingsBtn').title = label ? '번역 설정 · ' + label : '번역 설정';
+}
 const paperTermRevision = 2;
 const defaultPair = { source: 'en', target: 'ko', glossary: true };
 const languageNames = new Intl.DisplayNames(['ko'], { type: 'language' });
@@ -110,6 +122,7 @@ async function paperTerms(doc) {
 const savedTermSettings = doc => ({paperTerms:doc.terms, paperTermsMode:doc.termMode, paperTermRevision});
 async function savePaper(doc, changes, pageTranslations = [], completion, pageLayout) {
   const profileKey = doc.profileKey;
+  const savedRevision = doc.translationRevision;
   const db = await database;
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('papers', 'readwrite');
@@ -117,7 +130,8 @@ async function savePaper(doc, changes, pageTranslations = [], completion, pageLa
     const request = store.get(doc.id);
     request.onsuccess = () => {
       const paper = { ...(request.result || doc.record), ...changes };
-      if (paper.translationRevision !== doc.translationRevision) {
+      if (savedRevision !== doc.translationRevision) return resolve();
+      if (paper.translationRevision !== savedRevision) {
         for (const key of translationCacheKeys) delete paper[key];
         paper.translationRevision = doc.translationRevision;
       }
@@ -208,8 +222,9 @@ async function checkHealth() {
     health = {};
   }
   setBasicConnection(Boolean(health.configured));
-  const pair = health.translationPair || defaultPair;
-  $('welcomeLanguagePair').textContent = pairLabel(pair);
+  const pair = selectedPair(health, current?.pair.edition?.id);
+  displayEdition(pair);
+  if (health.packWarning) notice(health.packWarning);
   $('welcomeSourceCode').textContent = pair.source.toUpperCase();
   $('welcomeTargetCode').textContent = pair.target.toUpperCase();
   $('welcomeTitle').replaceChildren('논문을 열고', document.createElement('br'), `${languageNames.of(pair.target)}로 읽으세요.`);
@@ -277,10 +292,11 @@ async function openPdf(file, stored) {
     const base = first.getViewport({ scale: 1 });
     const record = stored ? { ...stored, digest } :
       { id: crypto.randomUUID(), digest, title, blob: file, pages: pdf.numPages, metadata: { filename }, deleted: false };
-    const pair = localHealth.translationPair || defaultPair;
+    const pair = selectedPair(localHealth);
+    displayEdition(pair);
     const doc = {
       id: record.id, record, title, pdf, loadingTask, zoom: 1, number: 1, base,
-    pair, translationRevision: `${translationRevision}.12:${pair.revision || pair.target}`,
+    pair, translationRevision: `${translationRevision}.13:${pair.revision || pair.target}`,
       pages: [], enabled: localStorage.getItem(translationPreference) !== 'false',
       spreadPreferred: localStorage.getItem(spreadPreference) === 'true',
       scope: 'page', batchPaused: false,
@@ -816,7 +832,7 @@ async function translatePage(doc, number, controller, active, retryDrafts) {
     const untranslated = block => !block.continuationCue && (!doc.translations.has(block.id) || doc.partial.has(block.id));
     if (blocks.some(untranslated)) {
       const connection = health?.localTranslation ? health : await checkHealth();
-      if (!connection.localTranslation || !doc.pair.revision || doc.pair.revision !== connection.translationPair?.revision) {
+      if (!connection.localTranslation || !doc.pair.revision || doc.pair.revision !== selectedPair(connection, doc.pair.edition?.id).revision) {
         const text = !connection.localTranslation ? '로컬 번역 모델을 찾을 수 없습니다. Paperdeck 실행 상태를 확인하세요.'
           : !connection.translationPair ? '리더와 서버 버전이 다릅니다. 최신 Paperdeck에서 PDF를 다시 열어 주세요.'
             : '로컬 번역 모델이 바뀌었습니다. Paperdeck을 새로고침해 주세요.';
@@ -1138,8 +1154,15 @@ $('translationSettingsBtn').onclick = async () => {
   const doc = current;
   const field = $('paperTerms');
   const save = $('saveTranslationSettings');
-  const pair = doc?.pair || health?.translationPair || defaultPair;
+  if (!health?.translationPair) await checkHealth();
+  if (doc !== current || dialog.open) return;
+  const pair = doc?.pair || selectedPair(health);
   $('translationPairInfo').textContent = pairLabel(pair);
+  const editions = health?.translationEditions || [];
+  $('editionSection').hidden = !editions.length;
+  $('translationEdition').replaceChildren(...editions.map(item => new Option(item.label, item.id)));
+  $('translationEdition').value = pair.edition?.id || '';
+  $('editionHint').textContent = health?.packWarning || '모델을 바꾸면 현재 번역을 새로 만듭니다. 다음 논문에도 이 선택을 사용합니다.';
   $('keepEnglishTermsOption').hidden = !pair.glossary;
   $('keepEnglishTerms').checked = localStorage.getItem(termsPreference) === 'true';
   $('paperTermOptions').hidden = !doc || !pair.glossary;
@@ -1251,6 +1274,21 @@ $('translationSettingsForm').onsubmit = event => {
     $('paperGlossary').focus();
     return;
   }
+  const next = selectedPair(health, $('translationEdition').value);
+  const changed = Boolean(doc && next.edition && next.revision !== doc.pair.revision);
+  if (next.edition) {
+    localStorage.setItem(editionKey, next.edition.id);
+    displayEdition(next);
+  }
+  if (changed) {
+    stopTranslation(doc);
+    doc.pair = next;
+    doc.translationRevision = `${translationRevision}.13:${next.revision}`;
+    doc.profiles.clear();
+    doc.displayedJoins.clear();
+    for (const page of doc.pages) page.flowBlocks = null;
+    notice(next.edition.label + ' 모델을 선택했습니다.');
+  }
   localStorage.setItem(termsPreference, String(keepTerms));
   $('translationSettingsDialog').close();
   if (!doc) return;
@@ -1261,7 +1299,7 @@ $('translationSettingsForm').onsubmit = event => {
   doc.termMode = JSON.stringify(doc.terms) === $('paperTerms').dataset.initial ? $('paperTerms').dataset.mode : 'user';
   savePaper(doc, { ...savedTermSettings(doc), paperGlossary: doc.glossary }).catch(() => notice('용어 목록을 저장하지 못했습니다.'));
   selectTranslationProfile(doc, keepTerms);
-  if (previous === doc.profileKey) return;
+  if (!changed && previous === doc.profileKey) return;
   stopTranslation(doc);
   doc.batchPaused = false;
   doc.pages.forEach(entry => { if (entry.layout) showTranslation(doc, entry); });
@@ -1280,7 +1318,7 @@ $('batchAction').onclick = () => {
 $('retryTranslation').onclick = () => scheduleTranslation(current, true);
 const validationReasons = {
   number_changed: '수치 불일치', identifier_changed: '식별자 불일치', notation_changed: '기호 불일치',
-  scientific_context_missing: '연구 조건 누락',
+  scientific_context_missing: '연구 조건 누락', incomplete_prose: '문장 일부 누락 가능성',
   scientific_binding_changed: '수식 또는 측정 대상 확인', scientific_alignment_review: '수식·측정값 주변의 문장 연결 확인',
   quantity_or_unit_changed: '수량 또는 단위 불일치', reference_identifier_changed: '인용 표기 불일치',
   dose_route_changed_or_unclear: '투여 경로 불일치', experimental_context_changed: '실험 조건 불일치',

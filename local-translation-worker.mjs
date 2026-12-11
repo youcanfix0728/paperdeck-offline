@@ -38,12 +38,13 @@ export function createLocalTranslationWorker(python, script, validate = validTra
     pump();
   }
 
-  function start() {
+  function start(edition) {
     const child = spawn(python, [script, '--stream'], {
+      env: { ...process.env, PAPERDECK_WORKER_EDITION: edition },
       windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     });
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
-    const instance = { child, lines, error: '' };
+    const instance = { child, lines, edition, error: '' };
     child.stderr.setEncoding('utf8').on('data', (chunk) => {
       instance.error = (instance.error + chunk).slice(-1000);
     });
@@ -72,9 +73,17 @@ export function createLocalTranslationWorker(python, script, validate = validTra
 
   function pump() {
     if (active || !queue.length) return;
+    // Retire only an idle process. This also clears model-dependent glossary caches.
+    if (worker && worker.edition !== queue[0].edition) {
+      const old = worker;
+      worker = null;
+      old.lines.close();
+      old.child.stdin.destroy();
+      old.child.kill();
+    }
     active = queue.shift();
     try {
-      worker ||= start();
+      worker ||= start(active.edition);
       worker.child.stdin.write(JSON.stringify(active.blocks) + '\n');
     } catch (error) {
       if (worker) {
@@ -88,13 +97,13 @@ export function createLocalTranslationWorker(python, script, validate = validTra
     }
   }
 
-  return function translate(blocks, signal) {
+  return function translate(blocks, signal, edition = 'base') {
     return new Promise((resolve, reject) => {
       if (signal.aborted) {
         reject(signal.reason);
         return;
       }
-      const job = { blocks, resolve, reject, signal };
+      const job = { blocks, resolve, reject, signal, edition };
       job.abort = () => {
         if (active === job) {
           // The model call is synchronous in Python. Stop it when a page is

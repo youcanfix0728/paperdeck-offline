@@ -33,6 +33,36 @@ function numberedSmallCapsHeading(pieces, height) {
   return text;
 }
 
+// A locator can box just the small index (e.g. "last") rather than
+// the whole expression. Bind compact scripts to an adjacent prose run before
+// assigning image IDs, so a token like AUC_{PXM...} can never be constructed.
+export function attachProseIndices(pieces) {
+  const consumed = new Set();
+  for (const small of pieces) {
+    if (!/^(?:[A-Z][A-Z0-9]{1,7}|last|max|min|inf|[0-9]{1,2}\/[0-9]{1,2})$/u.test(small.text)) continue;
+    const choices = pieces.filter(base => {
+      const em = base.height, dx = small.x - base.x - base.width, dy = small.y - base.y;
+      if (consumed.has(base) || small.height > .81 * em || dx < -.1 * em || dx > .16 * em ||
+          dy < .18 * em || dy > .48 * em) return false;
+      return /(?:^|[^A-Za-z0-9])(?:[A-Z][A-Z0-9]{1,9}|[A-Za-z])$/u.test(base.text);
+    });
+    if (choices.length !== 1) continue;
+    const base = choices[0], edge = small.x + small.width;
+    const next = pieces.find(p => Math.abs(p.y - base.y) < base.height * .1 &&
+      p.x >= edge - base.height * .12 && p.x <= edge + base.height * .52);
+    // A lowered text label in a graph or the next column has no surrounding
+    // sentence. Likewise, leave display equations to the normal math path.
+    if (!next || !/[a-z]{3,}/u.test(base.text + ' ' + next.text) ||
+        !/(?:[a-z]{3,}\s+|[a-z]{3,}[.,])/.test(base.text + ' ' + next.text)) continue;
+    base.text += '_{' + small.text + '}';
+    base.width = edge - base.x;
+    base.descent = Math.max(base.descent, (small.y + small.height * small.descent - base.y) / base.height);
+    base.boundIndex = true;
+    consumed.add(small);
+  }
+  return pieces.filter(p => !consumed.has(p));
+}
+
 function pinDetectedMath(pieces, regions, viewport, formulas) {
   const claimed = new Set();
   const synthetic = [];
@@ -51,6 +81,40 @@ function pinDetectedMath(pieces, regions, viewport, formulas) {
     if (operand) boxes.push({ role: 'inline_formula', score: 1, left: piece.x - .3,
       top: piece.y - piece.height * .78, right: operand.x + operand.width + .3, bottom: piece.y + piece.height * .16 });
   }
+  // Small equalities (x = xᵢ) fluctuate around the detector threshold.
+  // PDF.js can flatten an indexed operand to two letters. Keep the original
+  // ink instead of guessing which letter was a subscript.
+  for (const eq of pieces.filter(p => p.text === '=')) {
+    const em = eq.height;
+    const adjacent = pieces.filter(p => Math.abs(p.y - eq.y) <= em * .13 &&
+      p.x >= eq.x - em * 1.8 && p.x < eq.x + eq.width + em * .55).sort((a,b) => a.x-b.x);
+    const i = adjacent.indexOf(eq), lhs = adjacent[i-1], rhs = adjacent[i+1];
+    if (!lhs || !rhs || !/^[A-Za-zα-ω]$/u.test(lhs.text) || !/^[A-Za-zα-ω][a-z0-9]$/u.test(rhs.text) ||
+        eq.x - lhs.x - lhs.width > em * .5 || rhs.x - eq.x - eq.width > em * .5) continue;
+    const end = rhs.x + rhs.width;
+    if (!pieces.some(p => Math.abs(p.y - eq.y) < em * .13 && p.x >= end - em * .08 &&
+      p.x < end + em * .54 && /^[,;.)]\s*[A-Za-z]{3}/.test(p.text))) continue;
+    boxes.unshift({role:'inline_formula',score:1,left:lhs.x-.08,right:end+.08,
+      top:eq.y-em*.84,bottom:eq.y+em*.29});
+  }
+  // Protect a complete inline vector assignment even if the detector
+  // found only its neighbour. Require a matched bracket, a sequence of
+  // components and prose on both sides of the same baseline.
+  for (const eq of pieces.filter(p => /^=\s*\[$/.test(p.text))) {
+    const em = eq.height;
+    const row = pieces.filter(p => Math.abs(p.y - eq.y) < .55 * em).sort((a,b) => a.x - b.x);
+    const i = row.indexOf(eq), variable = row[i-1];
+    if (!variable || !/^[A-Za-zΑ-Ωα-ω]$/.test(variable.text) || eq.x - variable.x - variable.width > .65 * em) continue;
+    const j = row.findIndex((p,k) => k > i && p.text === ']');
+    if (j < i+6 || row.slice(i+1,j).filter(p => p.text === ',').length < 2 ||
+        row.slice(i+1,j).some(p => /[a-zA-Z]{3}/.test(p.text))) continue;
+    const end = /^[T⊤]$/.test(row[j+1]?.text) && row[j+1].y < eq.y ? j+1 : j;
+    const prev = row[i-2], next = row[end+1];
+    if (!prev || !next || !/[a-z]{3}/i.test(prev.text) || !/[a-z]{3}/i.test(next.text) ||
+        variable.x - prev.x - prev.width > em || next.x - row[end].x - row[end].width > em) continue;
+    boxes.unshift({role:'inline_formula', score:1, left:variable.x - .08,
+      right:row[end].x + row[end].width + .08, top:eq.y - em*.96, bottom:eq.y + em*.32});
+  }
   for (const box of boxes) {
     if (box.role !== 'inline_formula' || box.score < .60) continue;
     const cy = (box.top + box.bottom) / 2;
@@ -65,7 +129,7 @@ function pinDetectedMath(pieces, regions, viewport, formulas) {
       return !claimed.has(piece) && center >= box.top - .65 && center <= box.bottom + .65 &&
         ink >= piece.width * (greek ? .60 : .77);
     });
-    if (!glyphs.length) continue;
+    if (!glyphs.length || glyphs.some(piece => piece.boundIndex)) continue;
     // A closing delimiter for the surrounding sentence belongs outside the atom.
     const closing = glyphs.filter(piece => /^[)\]]$/.test(piece.text));
     if (closing.length && glyphs.length > closing.length && !glyphs.some(piece => /[([]/.test(piece.text))) {
@@ -204,6 +268,7 @@ export function extractLines(items, page, viewport, transform, styles = {}, regi
       repaired: item.repaired === true,
     });
   }
+  pieces = attachProseIndices(pieces);
   if (captureInlineMath && regions.some(region => region.role === 'inline_formula')) {
     pieces = pinDetectedMath(pieces, regions, viewport, formulas);
   }
@@ -415,7 +480,7 @@ export function paragraphsFromLines(lines, pageWidth, protectedLines = new Map()
   for (const line of [...lines].sort((a, b) => a.y - b.y || a.x - b.x)) {
     if (assigned.has(line.id) || attached.has(line.id) || protectedLines.has(line.id)) continue;
     const readingRow = inlineRows.get(line.id) || line;
-    if (isFormula(readingRow.text) || readingRow.text.length < 4) continue;
+    if ((!line.continuesStatistic && isFormula(readingRow.text)) || readingRow.text.length < 4) continue;
     if (sectionHeading.test(line.text) || hasUnreadableText(line.text)) {
       paragraphs.push({ role: sectionHeading.test(line.text) ? 'section-heading' : 'unreadable-text',
         page: line.page, x: line.x, lines: [line] });
@@ -451,7 +516,8 @@ export function paragraphsFromLines(lines, pageWidth, protectedLines = new Map()
         Math.abs(line.x - prev.x) < prev.height * .4 && dy < prev.height * 1.35;
       const carriesValue = /\([^()]*=\s*[-+−]?\d[^()]*[,;]\s*[A-Za-z -]+:\s*$/.test(lastText) &&
         /^[A-Za-z][A-Za-z0-9]{0,5}\s*=\s*[-+−]?\d/u.test(readingRow.text);
-      const endsSentence = !inlineList && !carriesValue && /[.!?。:]\s*(?:\[\d+(?:\s*[,–-]\s*\d+)*\]\s*)*$/.test(lastText.trim()) &&
+      if (line.continuesStatistic && prev.id !== line.continuesStatistic) continue;
+      const endsSentence = !line.continuesStatistic && !inlineList && !carriesValue && /[.!?。:]\s*(?:\[\d+(?:\s*[,–-]\s*\d+)*\]\s*)*$/.test(lastText.trim()) &&
         !/^[a-z]/.test(line.text);
       if (dy > 0 && dy < Math.max(line.height, prev.height) * 1.85 && compatibleX && compatibleSize &&
         (leftBand === paragraphBand || hangingPhrase) && !barrier && (paragraph.lines.length < 14 || continuation) && !endsSentence) {
